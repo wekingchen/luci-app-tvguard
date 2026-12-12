@@ -41,3 +41,4 @@ usr/libexec/tvguard-fw-nft
 usr/libexec/tvguard-fw-legacy
 usr/libexec/tvguard-isolation-audit-legacy
 usr/libexec/tvguard-compat-check-legacy
+usr/libexec/tvguard-x86-bind

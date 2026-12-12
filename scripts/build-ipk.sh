@@ -6,10 +6,10 @@ set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 VERSION="${1:-0.1.16}"
-RELEASE="${2:-27}"
+RELEASE="${2:-28}"
 OUT="$ROOT/dist"
 PACKAGE="luci-app-tvguard"
-ARCH="all"
+ARCH="x86_64"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 
@@ -58,7 +58,7 @@ Depends: luci-base, rpcd, curl, uhttpd, jsonfilter
 Conflicts: tvguard-agent-bridge
 Replaces: tvguard-agent-bridge
 Provides: tvguard-agent-bridge
-Description: TV Guard LuCI and shadow time-control service for firewall3 / iptables-legacy
+Description: TV Guard LuCI x86_64 compatibility candidate (fw3/fw4)
 EOF
 
 cp "$ROOT/ipkg/preinst" "$ROOT/ipkg/postinst" "$ROOT/ipkg/prerm" "$ROOT/ipkg/conffiles" "$WORK/control/"

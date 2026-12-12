@@ -140,7 +140,7 @@ return view.extend({
         o.placeholder = '00:05';
         o.default = '00:05';
         o.validate = validateTime;
-        o.description = 'N1 路由器本地时间，默认次日 00:05 发送昨天的完整观看估算。当天儿童模式没有观看记录则不推送。';
+        o.description = '路由器 路由器本地时间，默认次日 00:05 发送昨天的完整观看估算。当天儿童模式没有观看记录则不推送。';
 
         o = report.option(form.Button, '_bark_test', '发送测试推送');
         o.inputstyle = 'apply';
@@ -156,22 +156,22 @@ return view.extend({
             });
         };
 
-        var device = m.section(form.NamedSection, 'main', 'tvguard', '设备绑定（只读）');
+        var device = m.section(form.NamedSection, 'main', 'tvguard', '电视设备绑定');
         device.addremove = false;
         device.anonymous = true;
-        device.description = '当前候选版本固定电视地址和进入接口，避免修改后残留旧防火墙 hook。需要迁移设备时应先完成专门的安全流程。';
+        device.description = '请在关闭正式控制及其授权后，通过下方命令安全修改绑定。fw3 和 fw4 都需要先移除原设备的专用规则，避免旧地址残留。';
 
         o = device.option(form.DummyValue, 'ip', '电视 IPv4 地址');
         o.description = '当前受管理电视的固定 IPv4。';
 
-        o = device.option(form.DummyValue, 'interface', '进入 N1 的接口');
-        o.description = 'TV Guard 只匹配该接口上来自这台电视的 IPv4 流量。';
+        o = device.option(form.DummyValue, 'interface', '进入 路由器 的接口');
+        o.description = 'TV Guard 只匹配该接口上来自这台电视的 IPv4 流量。修改绑定请通过 SSH 执行 /usr/libexec/tvguard-x86-bind 电视IPv4 接口名（例如 br-lan）。';
 
         // Only wrap the rendered LuCI form. Map, UCI validators, save/apply and
         // the Bark test callbacks remain owned by the stock form implementation.
         return Promise.resolve(m.render()).then(function(mapNode) {
             return E('div', { 'class': 'tvg-settings-root' }, [
-                E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.16-r27' }),
+                E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.16-r28' }),
                 E('div', { 'class': 'tvg-settings-header' }, [
                     E('div', { 'class': 'tvg-settings-heading', 'role': 'heading', 'aria-level': '1' },
                         'TV Guard · 设置'),

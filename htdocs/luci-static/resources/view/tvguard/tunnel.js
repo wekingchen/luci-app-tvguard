@@ -77,7 +77,7 @@ return view.extend({
             summaryText = E('p', { 'class': 'tvg-card-desc' }, '读取 Tunnel 运行状态中…'),
             inline = E('p', { 'class': 'tvg-message', 'role': 'status', 'aria-live': 'polite' }, '');
         var tokenPanel = E('details', { 'class': 'tvg-details' }, []);
-        var imageInfo = E('p', { 'class': 'tvg-card-desc' }, '正在检查 N1 已下载的 cloudflared 镜像…');
+        var imageInfo = E('p', { 'class': 'tvg-card-desc' }, '正在检查 路由器 已下载的 cloudflared 镜像…');
         var start, stop, restart, save, refreshBtn, logButton, applyImage;
 
         function inform(message, isError) {
@@ -111,7 +111,7 @@ return view.extend({
             current = s;
             if (!s) {
                 connected.value.textContent = '读取失败';
-                connected.detail.textContent = '请检查 N1 / RPCD';
+                connected.detail.textContent = '请检查 路由器 / RPCD';
                 tokenInfo.value.textContent = '—';
                 tokenInfo.detail.textContent = '状态暂不可用';
                 metrics.value.textContent = '—';
@@ -137,13 +137,13 @@ return view.extend({
                 (s.transport === 'http2' ? ' · HTTP/2（TCP 7844）' :
                  s.transport === 'auto' ? ' · 自动协议（旧容器）' : '');
             tokenInfo.value.textContent = s.configured ? '已保存' : '未配置';
-            tokenInfo.detail.textContent = s.configured ? '凭据仅保留在 N1 持久分区' : '需要先填写 Tunnel Token';
+            tokenInfo.detail.textContent = s.configured ? '凭据仅保留在 路由器 持久分区' : '需要先填写 Tunnel Token';
             metrics.value.textContent = s.metrics_local ? '仅本机' : '需检查';
             metrics.detail.textContent = s.metrics_local ?
                 '127.0.0.1:20241' : '运行参数不满足预期或容器未创建';
             imageInfo.textContent = s.image_update === 'available' ?
-                '检测到 N1 本地 latest 镜像与当前容器镜像不同，可确认应用。' :
-                s.image_update === 'current' ? '当前容器已使用 N1 本地最新镜像，无须重建。' :
+                '检测到 路由器 本地 latest 镜像与当前容器镜像不同，可确认应用。' :
+                s.image_update === 'current' ? '当前容器已使用 路由器 本地最新镜像，无须重建。' :
                 '暂时无法比较镜像 ID，请确认容器及本地镜像状态。';
             var running = s.container === 'running';
             runBadge.textContent = running ? '容器运行中' : state;
@@ -244,7 +244,7 @@ return view.extend({
         save = button('保存 / 更换 Token', saveToken, 'is-primary');
         applyImage = button('应用本地最新镜像', function() {
             return runAction('apply-image',
-                '将使用 Portainer 已下载到 N1 的 cloudflare/cloudflared:latest 重新创建 TVGuard 专用 Tunnel。外网会短暂中断；新 HTTP/2 连接建立失败将恢复旧容器。确认继续？');
+                '将使用 Portainer 已下载到 路由器 的 cloudflare/cloudflared:latest 重新创建 TVGuard 专用 Tunnel。外网会短暂中断；新 HTTP/2 连接建立失败将恢复旧容器。确认继续？');
         }, 'is-primary');
         buttons = [start, restart, stop, refreshBtn, logButton, save, applyImage];
 
@@ -265,12 +265,12 @@ return view.extend({
                     'Token 已配置且 Tunnel 正常运行时无需操作。仅在更换 Cloudflare Tunnel 时填写，不会回显已保存的 Token。'),
                 E('div', { 'class': 'tvg-secret-wrap' }, [input, save]),
                 E('p', { 'class': 'tvg-caption' },
-                    '凭据写入 N1 的 XFS 持久分区，不进入 UCI 或 Docker 命令行。本页仅操作 tvguard-cloudflared。')
+                    '凭据写入 路由器的持久化存储，不进入 UCI 或 Docker 命令行。本页仅操作 tvguard-cloudflared。')
             ])
         ]);
 
         var page = E('div', { 'class': 'tvg-console' }, [
-            E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.16-r27' }),
+            E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.16-r28' }),
             E('div', { 'class': 'tvg-header' }, [
                 E('div', {}, [
                     E('div', { 'class': 'tvg-page-heading', 'role': 'heading', 'aria-level': '1' }, 'TV Guard · 远程访问'),

@@ -750,7 +750,7 @@ return view.extend({
             statusBanner = E('div', {
                 'class': 'alert-message warning',
                 'style': 'margin:0 0 16px;line-height:1.55'
-            }, '正式网络控制已开启。TV Guard 可能按额度、时段或锁定状态阻断这台电视经过 N1 的 IPv4 流量。');
+            }, '正式网络控制已开启。TV Guard 可能按额度、时段或锁定状态阻断这台电视经过 路由器 的 IPv4 流量。');
         }
         else {
             statusBanner = E('div', {
@@ -953,7 +953,7 @@ return view.extend({
         else if (canEnable) {
             enforcementAction = this.actionButton('开启正式网络控制', ['enforce', 'on'], {
                 danger: true,
-                confirm: '这会让 TV Guard 开始实际控制这台电视经过 N1 的 IPv4 流量。请确认已经完成 N1 实机兼容验收并准备好恢复方案。'
+                confirm: '这会让 TV Guard 开始实际控制这台电视经过 路由器 的 IPv4 流量。请确认已经完成 路由器 实机兼容验收并准备好恢复方案。'
             });
         }
         else {
@@ -1086,7 +1086,7 @@ return view.extend({
                     '每天定时发送上一完整自然日的 Bark 日报，可在“设置 → 每日观看日报 · Bark”中配置。')
             ], 'margin-top:16px'),
 
-            panel('今日儿童额度', '这里显示的是根据经过 N1 的联网活动估算的使用时长，不等同于真实亮屏或观看时间。', [
+            panel('今日儿童额度', '这里显示的是根据经过 路由器 的联网活动估算的使用时长，不等同于真实亮屏或观看时间。', [
                 E('div', {
                     'style': 'display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:7px'
                 }, [
@@ -1161,7 +1161,7 @@ return view.extend({
                     'class': 'description',
                     'style': 'line-height:1.55'
                 }, s.enforce ?
-                    '正式控制已开启。仍只覆盖实际经过 N1 的电视 IPv4 流量。' :
+                    '正式控制已开启。仍只覆盖实际经过 路由器 的电视 IPv4 流量。' :
                     (!s.armed ?
                         '开发候选默认不提供页面内解锁入口，避免误触。完成实机验收后才应由管理员显式授权。' :
                         (isolationSafe ?
@@ -1175,7 +1175,7 @@ return view.extend({
                     E('div', {
                         'class': 'tvg-soft-box'
                     }, [
-                        E('strong', {}, '电视向 N1 发包'),
+                        E('strong', {}, '电视向 路由器 发包'),
                         E('div', { 'style': 'margin-top:6px' }, trafficNodes.outgoing),
                         E('div', { 'class': 'description', 'style': 'margin-top:4px' }, trafficNodes.outgoingProtocol)
                     ]),
@@ -1199,7 +1199,7 @@ return view.extend({
                 E('p', {
                     'class': 'description',
                     'style': 'line-height:1.55'
-                }, '回程观测默认关闭，只用于实验计数；即使有数据，也不能证明电视所有流量都经过 N1。')
+                }, '回程观测默认关闭，只用于实验计数；即使有数据，也不能证明电视所有流量都经过 路由器。')
             ], false),
 
             detailBlock('最近操作记录', [

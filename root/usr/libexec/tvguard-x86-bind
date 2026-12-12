@@ -1,0 +1,48 @@
+#!/bin/sh
+# Safe administrator-only rebind. No automatic global firewall reload.
+set -eu
+[ "$#" -eq 2 ] || { echo "用法: tvguard-x86-bind 电视IPv4 LAN接口" >&2; exit 2; }
+ip="$1"; iface="$2"
+printf '%s\n' "$ip" | awk -F. '
+NF==4 {
+ ok=1
+ for(i=1;i<=4;i++) if($i !~ /^[0-9]+$/ || $i+0>255 || (length($i)>1 && substr($i,1,1)=="0"))ok=0
+}
+END {exit !ok}' || exit 2
+case "$iface" in ''|*[!A-Za-z0-9_.:-]*) exit 2;; esac
+[ "$(printf '%s' "$iface" | wc -c)" -le 15 ] || exit 2
+[ -d "/sys/class/net/$iface" ] || { echo "接口不存在: $iface" >&2; exit 2; }
+[ "$(uci -q get tvguard.main.enforce || echo 0)" = 0 ] &&
+[ "$(uci -q get tvguard.main.allow_enforcement || echo 0)" = 0 ] ||
+ { echo "请先在 LuCI 关闭正式控制及正式控制授权" >&2; exit 1; }
+FW=/usr/libexec/tvguard-fw
+INIT=/etc/init.d/tvguard
+DATA=/usr/libexec/tvguard-data
+"$DATA" status | grep -q '^persistent|' || exit 1
+old_ip="$(uci -q get tvguard.main.ip)"
+old_iface="$(uci -q get tvguard.main.interface)"
+"$INIT" stop
+if ! "$FW" remove; then
+    "$INIT" start || :
+    echo "旧电视规则移除失败，未更改绑定" >&2
+    exit 1
+fi
+rollback() {
+    # New scope may already own a private hook: remove it before rollback.
+    "$FW" remove || :
+    uci set "tvguard.main.ip=$old_ip"
+    uci set "tvguard.main.interface=$old_iface"
+    uci commit tvguard
+    "$INIT" start || :
+}
+if ! { uci set "tvguard.main.ip=$ip" &&
+       uci set "tvguard.main.interface=$iface" &&
+       uci commit tvguard &&
+       "$INIT" start &&
+       [ "$("$FW" inspect)" = allowed ]; }; then
+    rollback
+    echo "新电视绑定失败，已尝试恢复原绑定" >&2
+    exit 1
+fi
+"$DATA" config-sync || :
+echo "绑定已更新为 $ip / $iface，正式控制仍关闭。请验证 Agent 与计时。"

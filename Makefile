@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-tvguard
 PKG_VERSION:=0.1.16
-PKG_RELEASE:=27
+PKG_RELEASE:=28
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=TV Guard contributors
 
@@ -16,14 +16,14 @@ define Package/luci-app-tvguard
   SUBMENU:=3. Applications
   TITLE:=TV Guard - 家庭电视时间管理
   DEPENDS:=+luci-base +rpcd +curl +uhttpd +jsonfilter
-  PKGARCH:=all
+  PKGARCH:=x86_64
   CONFLICTS:=tvguard-agent-bridge
   PROVIDES:=tvguard-agent-bridge
 endef
 
 define Package/luci-app-tvguard/description
   LuCI UI, policy daemon, parent remote, and integrated TV Agent Bridge
-  for firewall3 / iptables-legacy OpenWrt routers.
+  for x86_64 OpenWrt routers (fw3 or fw4 candidate).
 endef
 
 define Build/Prepare

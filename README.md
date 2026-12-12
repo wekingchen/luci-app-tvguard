@@ -1,5 +1,7 @@
 # TV Guard · 家庭电视时间管理
 
+> **x86_64 独立兼容候选分支（v0.1.16-r28）**。基于 N1 r27，尚未完成目标 OpenWrt 真机验收；不替换主分支稳定版。使用 `/etc/tvguard` 持久化，支持 fw3 原有隔离规则和 fw4 独立 nftables 表。详见 [x86 兼容说明](docs/X86_64.md)。
+
 ## 当前稳定版 · v0.1.16-r27（N1 固件升级后 TVGuard 持久化链接自恢复）
 
 - **N1 主包**：`luci-app-tvguard_0.1.16-27_all.ipk`。电视端 Agent 仍为固定签名 `0.3.7`（versionCode 20），无需重新安装或重新配对。

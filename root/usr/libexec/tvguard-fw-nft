@@ -199,6 +199,11 @@ case "$cmd" in
         owned_or_die
         if [ "$cmd" = sync ]; then set_verdict "$(policy)"; else set_verdict "$2"; fi
         if ! same_scope; then
+            if [ "$STATE" != absent ]; then
+                [ "$(uci -q get tvguard.main.enforce || echo 0)" = 0 ] &&
+                [ "$(uci -q get tvguard.main.allow_enforcement || echo 0)" = 0 ] ||
+                    die "disable enforcement and authorization before changing TV scope"
+            fi
             rebuild || die "nft isolated table initialization failed"
         else
             if { [ "$STATE" = blocked ] && [ "$VERDICT" = return ]; } ||

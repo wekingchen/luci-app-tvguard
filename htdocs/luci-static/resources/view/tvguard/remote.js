@@ -198,7 +198,7 @@ return view.extend({
                 lanAddress.style.display = 'none';
                 renderDevices([]);
                 applyButtons();
-                report('读取失败。请确认 N1 已联网并具有 TVGuard 管理权限。', 'error');
+                report('读取失败。请确认 路由器 已联网并具有 TVGuard 管理权限。', 'error');
                 return;
             }
             current = s;
@@ -208,7 +208,7 @@ return view.extend({
             serviceBadge.textContent = ready ? '可用' : '未就绪';
             serviceBadge.className = 'tvg-pill ' + (ready ? 'is-good' : (s.enabled ? 'is-warn' : ''));
             // Configuration alone does not prove LAN HTTP was bound after
-            // a cold boot. Show actual LAN reachability from N1.
+            // a cold boot. Show actual LAN reachability from 路由器.
             var lanReady = ready && !!s.lan_enabled && !!s.lan_listener;
             home.value.textContent = s.lan_enabled ? (lanReady ? '已开放' : '待恢复') : '未开放';
             home.note.textContent = s.lan_enabled ?
@@ -299,7 +299,7 @@ return view.extend({
         buttons = [enable, disable, enableLan, disableLan, pair, revoke, update];
 
         root = E('div', { 'class': 'tvg-console' }, [
-            E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.16-r27' }),
+            E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.16-r28' }),
             E('div', { 'class': 'tvg-header' }, [
                 E('div', {}, [
                     E('div', { 'class': 'tvg-page-heading', 'role': 'heading', 'aria-level': '1' }, 'TV Guard · 家长遥控'),
@@ -355,7 +355,7 @@ return view.extend({
                 '本页面只管理家长设备授权。观看时长、奖励和儿童模式仍按已验收的 TVGuard 控制规则执行。')
         ]);
         renderState(initial);
-        // 只更新配对码的视觉倒计时，不向 N1 轮询或增加存储写入。
+        // 只更新配对码的视觉倒计时，不向 路由器 轮询或增加存储写入。
         if (typeof window !== 'undefined' && window.setInterval) {
             timer = window.setInterval(function() {
                 if (typeof document !== 'undefined' && document.body &&

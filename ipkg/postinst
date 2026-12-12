@@ -190,7 +190,7 @@ fi
 /usr/libexec/tvguard-retention trim 2>/dev/null || :
 /etc/init.d/rpcd reload 2>/dev/null || :
 /etc/init.d/tvguard enable
-/etc/init.d/tvguard start
+/etc/init.d/tvguard start || { echo 'TVGuard: core service startup failed' >&2; exit 1; }
 
 # Core stays up even if the integrated bridge setup fails.
 if [ ! -x /usr/libexec/tvguard-agent-bridge-setup ]; then
