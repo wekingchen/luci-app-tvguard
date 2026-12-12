@@ -1,0 +1,21 @@
+#!/bin/sh
+# x86 OpenWrt: only durable rw root/overlay storage, never tmpfs or N1 paths.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+[ "$(uname -m)" = x86_64 ] || exit 1
+[ -d /etc ] && [ -w /etc ] && [ ! -L /etc/tvguard ] || exit 1
+[ ! -e /etc/tvguard ] || [ -d /etc/tvguard ] || exit 1
+awk '
+function rw(o) { return index("," o ",", ",rw,") != 0 }
+function durable(t) { return t ~ /^(ext[234]|f2fs|xfs|btrfs|jffs2|ubifs)$/ }
+$2=="/" {
+    root_rw=rw($4)
+    root_disk=durable($3)
+    root_overlay=($3=="overlay" || $3=="overlayfs")
+}
+$2=="/overlay" {
+    overlay_disk=(durable($3) && rw($4))
+}
+END { exit !(root_rw && (root_disk || (root_overlay && overlay_disk))) }
+' /proc/mounts

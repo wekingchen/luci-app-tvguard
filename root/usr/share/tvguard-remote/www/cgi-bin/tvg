@@ -4,7 +4,7 @@ set -e
 umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
-ROOT=/mnt/mmcblk2p4/tvguard-remote
+ROOT=/etc/tvguard/remote
 SESSIONS="$ROOT/sessions"
 REVOKED="$ROOT/revoked"
 GENERATION="$ROOT/generation"
@@ -26,7 +26,7 @@ error_json() {
     exit 0
 }
 storage_ok() {
-    awk '$2=="/mnt/mmcblk2p4" && $3=="xfs" && index("," $4 ",", ",rw,"){ok=1} END{exit !ok}' /proc/mounts &&
+    /usr/libexec/tvguard-x86-storage &&
     [ -d "$ROOT" ] && [ ! -L "$ROOT" ] && [ ! -L "$SESSIONS" ] && [ ! -L "$GENERATION" ] && [ ! -L "$REVOKED" ] && [ -s "$GENERATION" ]
 }
 valid_hex() {

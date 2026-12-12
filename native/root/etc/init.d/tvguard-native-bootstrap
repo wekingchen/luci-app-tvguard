@@ -7,11 +7,10 @@ STOP=9
 start() {
     [ -x /usr/libexec/tvguard-package-postinst ] || return 1
 
-    awk '$2 == "/mnt/mmcblk2p4" { found=1 } END { exit !found }' /proc/mounts || {
-        logger -t tvguard 'native first-boot setup deferred: persistent volume not mounted'
+    /usr/libexec/tvguard-x86-storage || {
+        logger -t tvguard 'native first-boot deferred: x86 durable storage unavailable'
         return 1
     }
-
     /usr/libexec/tvguard-package-postinst || return 1
     /etc/init.d/tvguard-native-bootstrap disable || return 1
 }

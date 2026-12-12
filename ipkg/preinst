@@ -5,6 +5,7 @@
 # leaves TV Guard in observer mode, so all user settings except active enforce
 # remain intact here; viewing counters and the Bridge key are still available.
 [ -n "${IPKG_INSTROOT:-}" ] && exit 0
+[ "$(uname -m)" = x86_64 ] || { echo "TVGuard: this candidate requires x86_64" >&2; exit 1; }
 set -u
 umask 077
 
@@ -38,8 +39,8 @@ if [ -f /etc/config/tvguard ]; then
     elif [ -x /usr/libexec/tvguard-data ]; then
         data_root="$(/usr/libexec/tvguard-data root 2>/dev/null || :)"
         [ -n "$data_root" ] && [ -r "$data_root/state" ] && state_src="$data_root/state"
-    elif [ -r /mnt/mmcblk2p4/tvguard/state ]; then
-        state_src=/mnt/mmcblk2p4/tvguard/state
+    elif [ -r /etc/tvguard/state ]; then
+        state_src=/etc/tvguard/state
     fi
     [ -z "$state_src" ] || atomic_copy "$state_src" "$UPGRADE/state"
 

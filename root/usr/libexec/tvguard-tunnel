@@ -10,18 +10,17 @@ NAME=tvguard-cloudflared
 ROLLBACK=tvguard-cloudflared-before-http2
 IMAGE_ROLLBACK=tvguard-cloudflared-before-local-image
 IMAGE=cloudflare/cloudflared:latest
-MOUNT=/mnt/mmcblk2p4
-DATA="$MOUNT/tvguard-cloudflared"
+DATA=/etc/tvguard/cloudflared
 SECRET="$DATA/token"
 PENDING_DIR=/tmp/tvguard-tunnel
 PENDING="$PENDING_DIR/token.pending"
 
 die() { echo "$*" >&2; exit 1; }
 storage_ready() {
-    awk '$2 == "/mnt/mmcblk2p4" && $3 == "xfs" && index("," $4 ",", ",rw,") { found=1 } END { exit !found }' /proc/mounts
+    /usr/libexec/tvguard-x86-storage
 }
 require_storage() {
-    storage_ready || die "持久 XFS 分区 /mnt/mmcblk2p4 未以可写模式挂载，拒绝操作"
+    storage_ready || die "系统持久化存储未以可写模式挂载，拒绝操作"
     [ ! -L "$DATA" ] || die "持久配置目录是符号链接，拒绝操作"
 }
 require_docker() {

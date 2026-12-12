@@ -1,14 +1,12 @@
 #!/bin/sh
 # Select and prepare TV Guard's data directory.
-# /mnt/mmcblk2p4/tvguard is the only durable store. If that mount is absent,
-# use /var/run only so firmware overlay never becomes a second persistent DB.
+# x86 uses the durable system root/overlay; never writes a database to tmpfs.
 set -eu
 umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
-PERSIST_MOUNT=/mnt/mmcblk2p4
-PERSIST_DIR="$PERSIST_MOUNT/tvguard"
+PERSIST_DIR=/etc/tvguard
 LEGACY_DIR=/etc/tvguard
 VOLATILE_DIR=/var/run/tvguard-data
 MOUNTS=/proc/mounts
@@ -20,10 +18,7 @@ CONFIG_BACKUP="$CONFIG_DIR/tvguard"
 CONFIG_OVERLAY_MARK=/etc/.tvguard-config-v1
 
 is_persistent_ready() {
-    [ -r "$MOUNTS" ] || return 1
-    awk -v m="$PERSIST_MOUNT" '$2==m {found=1} END {exit !found}' "$MOUNTS" &&
-        [ -d "$PERSIST_MOUNT" ] &&
-        [ -w "$PERSIST_MOUNT" ]
+    /usr/libexec/tvguard-x86-storage
 }
 
 root_path() {
@@ -150,93 +145,6 @@ seed_volatile_from_legacy() {
     done
 }
 
-migrate_legacy_once() {
-    [ -e "$MIGRATION_MARK" ] && return 0
-    [ -d "$LEGACY_DIR" ] && [ ! -L "$LEGACY_DIR" ] || {
-        : > "$MIGRATION_MARK"
-        chmod 600 "$MIGRATION_MARK"
-        return 0
-    }
-
-    for name in state events.log calibration-v3.csv calibration-v4.csv calibration-v5.csv learning-sessions.csv learning-last.txt; do
-        copy_verified_if_absent "$LEGACY_DIR/$name" "$PERSIST_DIR/$name"
-    done
-
-    : > "$MIGRATION_MARK"
-    chmod 600 "$MIGRATION_MARK"
-
-    # Remove only files we have just migrated. Unknown admin files are never
-    # deleted automatically.
-    for name in state events.log calibration-v3.csv calibration-v4.csv calibration-v5.csv learning-sessions.csv learning-last.txt; do
-        if [ -f "$LEGACY_DIR/$name" ] && [ -f "$PERSIST_DIR/$name" ]; then
-            src_size="$(wc -c < "$LEGACY_DIR/$name" | tr -d ' ')"
-            dst_size="$(wc -c < "$PERSIST_DIR/$name" | tr -d ' ')"
-            [ "$src_size" = "$dst_size" ] && rm -f "$LEGACY_DIR/$name"
-        fi
-    done
-    if rmdir "$LEGACY_DIR" 2>/dev/null; then
-        ln -s "$PERSIST_DIR" "$LEGACY_DIR" 2>/dev/null || :
-    fi
-}
-
-# N1 firmware reflashing drops the overlay /etc/tvguard -> XFS link.
-# The old XFS marker survives, so the one-time migration never relinks.
-restore_legacy_link() {
-    [ -d "$PERSIST_DIR" ] || return 1
-
-    if [ -L "$LEGACY_DIR" ]; then
-        [ "$(readlink "$LEGACY_DIR")" = "$PERSIST_DIR" ] || {
-            echo "TVGuard: unexpected /etc/tvguard symlink; refusing replacement" >&2
-            return 1
-        }
-        return 0
-    fi
-
-    if [ ! -e "$LEGACY_DIR" ]; then
-        ln -s "$PERSIST_DIR" "$LEGACY_DIR"
-        return
-    fi
-
-    [ -d "$LEGACY_DIR" ] || {
-        echo "TVGuard: /etc/tvguard is not a directory; refusing replacement" >&2
-        return 1
-    }
-
-    # Only prefer durable settings when a valid older identity exists.
-    [ -f "$PERSIST_DIR/agent-bridge.key" ] || return 0
-    old_key=''
-    IFS= read -r old_key < "$PERSIST_DIR/agent-bridge.key" || :
-    case "$old_key" in
-        ''|*[!0123456789abcdef]*)
-            echo "TVGuard: persistent Agent key invalid; refusing recovery" >&2
-            return 1 ;;
-    esac
-    [ "$(printf '%s' "$old_key" | wc -c | tr -d ' ')" = 32 ] || {
-        echo "TVGuard: persistent Agent key length invalid" >&2
-        return 1
-    }
-
-    # Do not recursively delete a bind-mounted directory: it may actually
-    # be the durable XFS tree. Only an ordinary overlay directory is disposable.
-    if awk -v m="$LEGACY_DIR" '$2 == m {found=1} END {exit !found}' "$MOUNTS"; then
-        echo "TVGuard: /etc/tvguard is a mountpoint; refusing recursive removal" >&2
-        return 1
-    fi
-
-    # The old XFS identity is authoritative after OTA. The new /etc/tvguard
-    # overlay directory is disposable; never delete XFS data or follow a link.
-    rm -rf "$LEGACY_DIR" || {
-        echo "TVGuard: unable to remove stale overlay /etc/tvguard" >&2
-        return 1
-    }
-    if ! ln -s "$PERSIST_DIR" "$LEGACY_DIR"; then
-        echo "TVGuard: failed to recreate /etc/tvguard symlink" >&2
-        return 1
-    fi
-    logger -t tvguard-data "restored /etc/tvguard -> XFS persistent directory" 2>/dev/null || :
-    return 0
-}
-
 merge_volatile() {
     [ -d "$VOLATILE_DIR" ] || return 0
 
@@ -277,8 +185,6 @@ prepare() {
     if is_persistent_ready; then
         mkdir -p "$PERSIST_DIR"
         chmod 700 "$PERSIST_DIR"
-        migrate_legacy_once
-        restore_legacy_link
         merge_volatile
     else
         seed_volatile_from_legacy
@@ -289,7 +195,7 @@ status() {
     if is_persistent_ready; then
         printf 'persistent|%s|mounted\n' "$PERSIST_DIR"
     else
-        printf 'volatile|%s|persistent_mount_unavailable\n' "$VOLATILE_DIR"
+        printf 'volatile|%s|persistent_storage_unavailable\n' "$VOLATILE_DIR"
     fi
 }
 

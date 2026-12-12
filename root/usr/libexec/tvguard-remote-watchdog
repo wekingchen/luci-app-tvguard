@@ -14,7 +14,6 @@ STATE_DIR=/var/run/tvguard-remote-watchdog
 LOCK="$STATE_DIR/lock"
 FAILS="$STATE_DIR/failures"
 LAST="$STATE_DIR/last-restart"
-MOUNT=/mnt/mmcblk2p4
 
 # Every 60s, require two consecutive failed samples after the first 120s
 # of boot, and allow at most one recovery attempt every 10 minutes.
@@ -26,8 +25,7 @@ COOLDOWN=600
 enabled() { [ -f "$ENABLED" ] && [ "$(cat "$ENABLED" 2>/dev/null || :)" = 1 ]; }
 lan_enabled() { [ -f "$LAN_ENABLED" ] && [ "$(cat "$LAN_ENABLED" 2>/dev/null || :)" = 1 ]; }
 storage_ready() {
-    awk -v mount="$MOUNT" '$2 == mount && $3 == "xfs" && index("," $4 ",", ",rw,") { found=1 }
-        END { exit !found }' /proc/mounts
+    /usr/libexec/tvguard-x86-storage
 }
 uptime_seconds() {
     awk 'NR==1 { printf "%.0f\n", $1; exit }' /proc/uptime 2>/dev/null
