@@ -1,0 +1,247 @@
+#!/bin/sh
+# TVGuard x86/fw4 adapter. Writes are confined to ip tvguard_x86.
+set -eu
+set -f
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+TABLE=tvguard_x86
+IP="$(uci -q get tvguard.main.ip || echo 192.168.101.76)"
+IFACE="$(uci -q get tvguard.main.interface || echo br-lan)"
+NFT="$(command -v nft)"
+REPLY="$(uci -q get tvguard.main.observe_reply || echo 0)"
+[ "$REPLY" = 1 ] || REPLY=0
+
+valid_scope() {
+    printf '%s\n' "$1" | awk -F. '
+        NF==4 {
+            ok=1
+            for(i=1;i<=4;i++) if ($i !~ /^[0-9]+$/ || $i+0>255 ||
+                (length($i)>1 && substr($i,1,1)=="0")) ok=0
+        }
+        END { exit !ok }' || return 1
+    case "$2" in ''|*[!A-Za-z0-9_.:-]*) return 1;; esac
+    [ "$(printf '%s' "$2" | wc -c)" -le 15 ]
+}
+valid_scope "$IP" "$IFACE" || { echo "TVGuard: invalid IPv4 or interface" >&2; exit 2; }
+die() { echo "TVGuard: $*" >&2; exit 1; }
+tables() { "$NFT" list tables; }
+table_exists() {
+    printf '%s\n' "$1" | grep -Fxq "table ip $TABLE"
+}
+flow_safe() {
+    [ "$(uci -q get 'firewall.@defaults[0].flow_offloading' || echo 0)" != 1 ] &&
+    [ "$(uci -q get 'firewall.@defaults[0].flow_offloading_hw' || echo 0)" != 1 ] || return 1
+    rules="$("$NFT" list ruleset 2>/dev/null)" || return 1
+    ! printf '%s\n' "$rules" | grep -Eq '^[[:space:]]*flowtable[[:space:]]'
+}
+# Canonical expected schema. Only exact, fully TV-scoped rules are owned.
+emit_schema() {
+    ip="$1"; iface="$2"; verdict="$3"; reply="$4"
+    cat <<EOF
+table ip $TABLE {
+chain tvg_gate {
+$verdict
+}
+chain tvg_count {
+counter comment "TVG_COUNT"
+ip protocol tcp counter comment "TVG_TCP"
+ip protocol udp counter comment "TVG_UDP"
+jump tvg_gate
+}
+chain tvg_pre {
+type filter hook prerouting priority -301; policy accept;
+iifname "$iface" ip saddr $ip jump tvg_count
+}
+chain tvg_rx_lan {
+type filter hook prerouting priority -301; policy accept;
+EOF
+    if [ "$reply" = 1 ]; then
+        printf 'iifname "%s" ip daddr %s counter comment "TVG_RX_LAN"\n' "$iface" "$ip"
+    fi
+    cat <<EOF
+}
+chain tvg_rx_local {
+type filter hook output priority -301; policy accept;
+EOF
+    if [ "$reply" = 1 ]; then
+        printf 'oifname "%s" ip daddr %s counter comment "TVG_RX_LOCAL"\n' "$iface" "$ip"
+    fi
+    printf '}\n}\n'
+}
+normalize() {
+    # nft -s suppresses stateful values; tolerate versions that print zeros.
+    sed -E 's/counter packets [0-9]+ bytes [0-9]+/counter/g; s/"//g' |
+        tr -d '[:space:]'
+}
+# Determine old scope and gate only from an exact valid table, not a stale
+# local ownership flag. Permit reconfiguration after changing the TV IP.
+read_owned() {
+    all="$(tables 2>/dev/null)" || return 2
+    if ! table_exists "$all"; then
+        STATE=absent
+        return 0
+    fi
+    dump="$("$NFT" -s -y list table ip "$TABLE" 2>/dev/null)" || return 2
+    scope="$(printf '%s\n' "$dump" | awk '
+        $1=="iifname" && $3=="ip" && $4=="saddr" && $6=="jump" &&
+        $7=="tvg_count" && NF==7 {gsub(/"/,"",$2); print $5,$2; n++}
+        END {if(n!=1) exit 1}')" || return 1
+    set -- $scope
+    [ "$#" -eq 2 ] && valid_scope "$1" "$2" || return 1
+    OLD_IP="$1"; OLD_IFACE="$2"
+    actual="$(printf '%s\n' "$dump" | normalize)"
+    for verdict in return drop; do
+        for r in 0 1; do
+            expected="$(emit_schema "$OLD_IP" "$OLD_IFACE" "$verdict" "$r" | normalize)"
+            if [ "$actual" = "$expected" ]; then
+                OLD_REPLY="$r"
+                if [ "$verdict" = drop ]; then STATE=blocked; else STATE=allowed; fi
+                return 0
+            fi
+        done
+    done
+    return 1
+}
+owned_or_die() { read_owned || die "foreign/incomplete nft table; refusing modification"; }
+set_verdict() {
+    case "$1" in 0) VERDICT=return;; 1) VERDICT=drop;; *) exit 2;; esac
+    # Defense in depth: a direct call cannot bypass the two-key gate.
+    if [ "$VERDICT" = drop ]; then
+        [ "$(uci -q get tvguard.main.enforce || echo 0)" = 1 ] &&
+        [ "$(uci -q get tvguard.main.allow_enforcement || echo 0)" = 1 ] ||
+            die "enforcement not armed"
+    fi
+}
+# Replace the whole private table only for an initial install or TV scope
+# change. The nft batch is atomic; never flush the global ruleset.
+rebuild() {
+    {
+        [ "$STATE" = absent ] || printf 'delete table ip %s\n' "$TABLE"
+        printf 'create table ip %s\n' "$TABLE"
+        emit_schema "$IP" "$IFACE" "$VERDICT" "$REPLY"
+    } | "$NFT" -f -
+}
+change_gate() {
+    {
+        printf 'flush chain ip %s tvg_gate\n' "$TABLE"
+        printf 'add rule ip %s tvg_gate %s\n' "$TABLE" "$VERDICT"
+    } | "$NFT" -f -
+}
+change_reply() {
+    [ "$OLD_REPLY" = "$REPLY" ] && return 0
+    {
+        printf 'flush chain ip %s tvg_rx_lan\n' "$TABLE"
+        printf 'flush chain ip %s tvg_rx_local\n' "$TABLE"
+        if [ "$REPLY" = 1 ]; then
+            printf 'add rule ip %s tvg_rx_lan iifname "%s" ip daddr %s counter comment "TVG_RX_LAN"\n' "$TABLE" "$IFACE" "$IP"
+            printf 'add rule ip %s tvg_rx_local oifname "%s" ip daddr %s counter comment "TVG_RX_LOCAL"\n' "$TABLE" "$IFACE" "$IP"
+        fi
+    } | "$NFT" -f -
+}
+same_scope() { [ "$STATE" != absent ] && [ "$OLD_IP" = "$IP" ] && [ "$OLD_IFACE" = "$IFACE" ]; }
+sample() {
+    "$NFT" list chain ip "$TABLE" tvg_count | awk '
+    /comment "TVG_COUNT"/ { for(i=1;i<=NF;i++) if($i=="packets"){a=$(i+1);b=$(i+3);A++} }
+    /comment "TVG_TCP"/ { for(i=1;i<=NF;i++) if($i=="packets"){c=$(i+1);d=$(i+3);B++} }
+    /comment "TVG_UDP"/ { for(i=1;i<=NF;i++) if($i=="packets"){e=$(i+1);f=$(i+3);C++} }
+    END {
+        if(A!=1||B!=1||C!=1||a!~/^[0-9]+$/||b!~/^[0-9]+$/||
+           c!~/^[0-9]+$/||d!~/^[0-9]+$/||e!~/^[0-9]+$/||f!~/^[0-9]+$/)exit 1
+        print a,b,c,d,e,f
+    }'
+}
+reply_count() {
+    "$NFT" list chain ip "$TABLE" "$1" | awk -v label="$2" '
+    index($0,"comment \"" label "\"") {
+        for(i=1;i<=NF;i++) if($i=="packets"){p=$(i+1);b=$(i+3);n++}
+    }
+    END {if(n!=1||p!~/^[0-9]+$/||b!~/^[0-9]+$/)exit 1;print p,b}'
+}
+policy() {
+    ENFORCE="$(uci -q get tvguard.main.enforce || echo 0)"
+    ARMED="$(uci -q get tvguard.main.allow_enforcement || echo 0)"
+    # Match the controller's two-key interlock even during firewall reload.
+    [ "$ENFORCE" = 1 ] && [ "$ARMED" = 1 ] || { echo 0; return; }
+    FILE=/etc/tvguard/state
+    [ -r "$FILE" ] || { echo 1; return; }
+    MODE="$(sed -n 's/^MODE=//p' "$FILE" | tail -n 1)"
+    BLOCKED="$(sed -n 's/^BLOCKED=//p' "$FILE" | tail -n 1)"
+    UNTIL="$(sed -n 's/^PARENT_UNTIL=//p' "$FILE" | tail -n 1)"
+    case "$MODE" in
+        locked) echo 1 ;;
+        parent)
+            case "$UNTIL" in
+                ''|*[!0-9]*) echo 1 ;;
+                0) echo 0 ;;
+                *)
+                    # Positive values exist only for one-time migration of
+                    # pre-v0.1.7 timed parent sessions.
+                    [ "$(date +%s)" -ge "$UNTIL" ] && echo 1 || echo 0
+                    ;;
+            esac ;;
+        child)
+            case "$BLOCKED" in 0|1) echo "$BLOCKED";; *) echo 1;; esac ;;
+        *) echo 1 ;;
+    esac
+}
+cmd="$1"
+case "$cmd" in
+    audit)
+        if read_owned; then echo ok; else echo unsafe:nft_table; exit 1; fi
+        ;;
+    preflight)
+        flow_safe || die "flow offload enabled/unknown; disable it manually before testing TVGuard"
+        owned_or_die
+        ;;
+    sync|gate)
+        flow_safe || die "flow offload enabled/unknown; TVGuard cannot guarantee counting or blocking"
+        owned_or_die
+        if [ "$cmd" = sync ]; then set_verdict "$(policy)"; else set_verdict "$2"; fi
+        if ! same_scope; then
+            rebuild || die "nft isolated table initialization failed"
+        else
+            if { [ "$STATE" = blocked ] && [ "$VERDICT" = return ]; } ||
+               { [ "$STATE" = allowed ] && [ "$VERDICT" = drop ]; }; then
+                change_gate || die "nft gate update failed"
+            fi
+            if [ "$cmd" = sync ]; then change_reply || die "reply counter update failed"; fi
+        fi
+        owned_or_die
+        same_scope || die "post-update scope mismatch"
+        ;;
+    sync-reply)
+        owned_or_die
+        same_scope || exit 1
+        change_reply
+        ;;
+    inspect)
+        if ! flow_safe || ! read_owned; then echo unknown
+        elif [ "$STATE" = absent ]; then echo absent
+        elif same_scope; then echo "$STATE"
+        else echo absent
+        fi
+        ;;
+    sample|count)
+        flow_safe && read_owned && same_scope || exit 1
+        values="$(sample)" || exit 1
+        if [ "$cmd" = count ]; then set -- $values; echo "$1"; else echo "$values"; fi
+        ;;
+    inspect-reply)
+        if [ "$REPLY" = 0 ]; then echo disabled
+        elif read_owned && same_scope && [ "$OLD_REPLY" = 1 ]; then echo ready
+        else echo unavailable
+        fi
+        ;;
+    sample-reply)
+        [ "$REPLY" = 1 ] && flow_safe && read_owned && same_scope && [ "$OLD_REPLY" = 1 ] || exit 1
+        a="$(reply_count tvg_rx_lan TVG_RX_LAN)" || exit 1
+        b="$(reply_count tvg_rx_local TVG_RX_LOCAL)" || exit 1
+        printf '%s %s\n' "$a" "$b"
+        ;;
+    remove)
+        owned_or_die
+        [ "$STATE" = absent ] || "$NFT" delete table ip "$TABLE"
+        ;;
+    *) echo "TVGuard: invalid nft adapter command" >&2; exit 2;;
+esac

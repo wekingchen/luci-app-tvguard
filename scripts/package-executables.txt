@@ -35,3 +35,9 @@ usr/libexec/tvguard-agent-bridge-report
 usr/libexec/tvguard-agent-bridge-soak
 usr/libexec/tvguard-agent-fusion
 usr/libexec/tvguard-agent-bridge-setup
+usr/libexec/tvguard-x86-storage
+usr/libexec/tvguard-x86-backend
+usr/libexec/tvguard-fw-nft
+usr/libexec/tvguard-fw-legacy
+usr/libexec/tvguard-isolation-audit-legacy
+usr/libexec/tvguard-compat-check-legacy

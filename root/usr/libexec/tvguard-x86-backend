@@ -1,0 +1,12 @@
+#!/bin/sh
+# Use the firewall already provided by OpenWrt. Do not install/switch it.
+set -eu
+if command -v fw4 >/dev/null 2>&1; then
+    command -v nft >/dev/null 2>&1 || exit 1
+    echo nft
+elif command -v fw3 >/dev/null 2>&1 && command -v iptables >/dev/null 2>&1; then
+    echo legacy
+else
+    echo "TVGuard: unsupported or missing firewall backend" >&2
+    exit 1
+fi

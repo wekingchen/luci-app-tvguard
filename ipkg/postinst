@@ -117,6 +117,11 @@ for path in /etc/init.d/tvguard /usr/libexec/tvguardctl /usr/libexec/tvguardd /u
     chmod 755 "$path" 2>/dev/null || :
 done
 
+backend="$(/usr/libexec/tvguard-x86-backend)" || exit 1
+if [ "$backend" = nft ]; then
+    /usr/libexec/tvguard-fw preflight || exit 1
+fi
+
 fw_section_ours() {
     [ "$(uci -q get firewall.tvguard 2>/dev/null || true)" = include ] &&
     [ "$(uci -q get firewall.tvguard.type 2>/dev/null || true)" = script ] &&
@@ -133,9 +138,17 @@ else
     uci set firewall.tvguard.type='script'
     uci set firewall.tvguard.path='/usr/libexec/tvguard-firewall-include'
     uci set firewall.tvguard.enabled='1'
-    uci set firewall.tvguard.reload='1'
     uci commit firewall
 fi
+# fw4 script includes require an explicit compatibility flag. Do not
+# reload the global firewall or change its default/acceleration settings.
+if [ "$backend" = nft ]; then
+    uci set firewall.tvguard.fw4_compatible='1'
+    uci -q delete firewall.tvguard.reload || :
+else
+    uci set firewall.tvguard.reload='1'
+fi
+uci commit firewall
 
 # Prepare durable x86 storage before the Bridge creates or restores a key.
 if ! /usr/libexec/tvguard-data prepare; then
