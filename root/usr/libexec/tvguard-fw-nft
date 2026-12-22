@@ -119,8 +119,7 @@ read_owned() {
     done
     return 1
 }
-owned_or_[ -z "$MAC" ] || { IP="$MAC"; REPLY=0; }
-die() { read_owned || die "foreign/incomplete nft table; refusing modification"; }
+owned_or_die() { read_owned || die "foreign/incomplete nft table; refusing modification"; }
 set_verdict() {
     case "$1" in 0) VERDICT=return;; 1) VERDICT=drop;; *) exit 2;; esac
     # Defense in depth: a direct call cannot bypass the two-key gate.
