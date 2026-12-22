@@ -16,8 +16,7 @@ forbidden() { send '403 Forbidden' 'forbidden'; exit 0; }
 len="${CONTENT_LENGTH:-}"
 case "$len" in ''|*[!0-9]*) bad ;; esac
 [ "$len" -gt 0 ] && [ "$len" -le 1536 ] || bad
-TV_IP="$(uci -q get tvguard.main.ip 2>/dev/null || :)"
-[ -n "$TV_IP" ] && [ "${REMOTE_ADDR:-}" = "$TV_IP" ] || forbidden
+/usr/libexec/tvguard-device authorize "${REMOTE_ADDR:-}" || forbidden
 [ -r "$KEY_FILE" ] || forbidden
 IFS= read -r expected < "$KEY_FILE" || :
 case "$expected" in ''|*[!0-9a-f]*) forbidden ;; esac

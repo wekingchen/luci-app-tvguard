@@ -13,15 +13,24 @@ AUDIT=/usr/libexec/tvguard-isolation-audit
 IP="$(uci -q get tvguard.main.ip || echo 192.168.101.76)"
 IFACE="$(uci -q get tvguard.main.interface || echo br-lan)"
 
+MAC="$(uci -q get tvguard.main.mac || :)"
+if [ -n "$MAC" ]; then
+    [ "${#MAC}" = 17 ] && [ "$MAC" != 00:00:00:00:00:00 ] &&
+    printf '%s\n' "$MAC" | grep -Eq '^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$' || exit 2
+fi
 case "$IP" in ''|*[!0-9.]* ) echo "invalid TV IPv4 address" >&2; exit 2;; esac
 case "$IFACE" in ''|*[!a-zA-Z0-9_.:-]* ) echo "invalid interface" >&2; exit 2;; esac
 
+SOURCE="-s $IP"
+[ -z "$MAC" ] || SOURCE="-m mac --mac-source $MAC"
+set -f
 has() { raw_ipt -C "$@" >/dev/null 2>&1; }
 
 # Passive reply-observation hooks. They have NO -j target and never ACCEPT,
 # RETURN, DROP, MARK or alter routing. Disabled until explicitly authorized
 # through tvguard.main.observe_reply=1 after platform-specific validation.
 reply_enabled() {
+    [ -z "$MAC" ] || return 1
     [ "$(uci -q get tvguard.main.observe_reply || echo 0)" = 1 ]
 }
 reply_rules_present() {
@@ -29,7 +38,7 @@ reply_rules_present() {
     has OUTPUT -o "$IFACE" -d "$IP" -m comment --comment TVG_RX_LOCAL
 }
 core_rules_present() {
-    has PREROUTING -i "$IFACE" -s "$IP" -j "$RAW" &&
+    has PREROUTING -i "$IFACE" $SOURCE -j "$RAW" &&
     has "$RAW" -j "$GATE" &&
     { has "$GATE" -j RETURN || has "$GATE" -j DROP; }
 }
@@ -101,6 +110,10 @@ create() {
     core_preflight
     raw_ipt -N "$RAW" 2>/dev/null || :
     raw_ipt -N "$GATE" 2>/dev/null || :
+    if [ -n "$MAC" ]; then
+        has "$RAW" -p udp -m udp --sport 68 --dport 67 -j RETURN ||
+            raw_ipt -I "$RAW" 1 -p udp -m udp --sport 68 --dport 67 -j RETURN
+    fi
     # A rule with no jump target only counts matching packets.
     has "$RAW" -m comment --comment TVG_COUNT ||
         raw_ipt -A "$RAW" -m comment --comment TVG_COUNT
@@ -115,8 +128,8 @@ create() {
     if ! has "$GATE" -j RETURN && ! has "$GATE" -j DROP; then
         gate "$(policy)"
     fi
-    has PREROUTING -i "$IFACE" -s "$IP" -j "$RAW" ||
-        raw_ipt -I PREROUTING 1 -i "$IFACE" -s "$IP" -j "$RAW"
+    has PREROUTING -i "$IFACE" $SOURCE -j "$RAW" ||
+        raw_ipt -I PREROUTING 1 -i "$IFACE" $SOURCE -j "$RAW"
     # Detect partial/mis-scoped writes before returning success.
     core_preflight
 }
@@ -174,7 +187,7 @@ case "${1:-}" in
         gate "${2:-}"
         ;;
     inspect)
-        if ! has PREROUTING -i "$IFACE" -s "$IP" -j "$RAW"; then
+        if ! has PREROUTING -i "$IFACE" $SOURCE -j "$RAW"; then
             echo absent
         elif raw_ipt -C "$GATE" -j DROP >/dev/null 2>&1; then
             echo blocked
@@ -224,10 +237,10 @@ case "${1:-}" in
         owned=0
         isolation_ok && owned=1
         remove_reply_rules || :
-        while has PREROUTING -i "$IFACE" -s "$IP" -j "$RAW"; do
-            raw_ipt -D PREROUTING -i "$IFACE" -s "$IP" -j "$RAW" || break
+        while has PREROUTING -i "$IFACE" $SOURCE -j "$RAW"; do
+            raw_ipt -D PREROUTING -i "$IFACE" $SOURCE -j "$RAW" || break
         done
-        if has PREROUTING -i "$IFACE" -s "$IP" -j "$RAW"; then
+        if has PREROUTING -i "$IFACE" $SOURCE -j "$RAW"; then
             echo "TV Guard: failed to detach TV-scoped raw hook; refusing incomplete removal" >&2
             exit 1
         fi

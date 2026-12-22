@@ -13,7 +13,7 @@ case "${1:-status}" in
     doctor)
         printf 'bridge_component=installed\n'
         [ -r "$KEY_FILE" ] && printf 'pairing_key=present\n' || printf 'pairing_key=missing\n'
-        tvip="$(uci -q get tvguard.main.ip 2>/dev/null || :)"
+        tvip="$(/usr/libexec/tvguard-device current 2>/dev/null || :)"
         printf 'bound_tv_ip=%s\n' "${tvip:-missing}"
         [ -x /www/cgi-bin/tvguard-agent ] &&
             printf 'cgi_script=installed\n' || printf 'cgi_script=missing\n'

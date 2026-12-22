@@ -19,6 +19,7 @@ cat > "$T/bin/uci" <<'SH'
 #!/bin/sh
 [ "$1" = -q ] && [ "$2" = get ] || exit 1
 case "$3" in
+  tvguard.main.mac) [ -f "$TVG_TEST_DIR/mac" ] || exit 1; f=mac;;
   tvguard.main.ip) f=ip;;
   tvguard.main.interface) f=iface;;
   tvguard.main.enforce) f=enforce;;
@@ -87,6 +88,42 @@ printf '1\n' > "$T/offload"
 if "$FW" preflight; then echo "offload accepted" >&2; exit 1; fi
 [ "$("$FW" inspect)" = unknown ]
 printf '0\n' > "$T/offload"
+# Same hardware, new address; old address on another client.
+ip link add lan0 type veth peer name tv0
+ip addr add 10.80.0.1/24 dev lan0
+ip link set lan0 up
+ip link set tv0 address 02:00:00:00:00:01
+ip link set tv0 up
+echo lan0 > "$T/iface"
+echo 02:00:00:00:00:01 > "$T/mac"
+"$FW" sync
+"$FW" audit
+send_frame() {
+    python3 - "$1" "$2" <<'PYTHON'
+import socket,sys
+dst=bytes.fromhex(open('/sys/class/net/lan0/address').read().strip().replace(':',''))
+src=bytes.fromhex(sys.argv[1])
+s=socket.socket(socket.AF_PACKET,socket.SOCK_RAW)
+s.bind(('tv0',0))
+h=bytearray.fromhex('4500001c00000000401100000a5000020a500001')
+h[15]=int(sys.argv[2])
+v=sum(int.from_bytes(h[i:i+2],'big') for i in range(0,20,2))
+while v>65535:v=(v&65535)+(v>>16)
+h[10:12]=(65535-v).to_bytes(2,'big')
+s.send(dst+src+b'\x08\x00'+h+bytes.fromhex('1234567800080000'))
+PYTHON
+}
+send_frame 020000000001 2
+send_frame 020000000001 3
+send_frame 020000000002 2
+[ "$("$FW" count)" = 2 ]
+echo 1 > "$T/armed"
+echo 1 > "$T/enforce"
+"$FW" gate 1
+[ "$("$FW" inspect)" = blocked ]
+"$FW" gate 0
+echo 0 > "$T/armed"
+echo 0 > "$T/enforce"
 # Reject tampered private table and refuse to delete unknown rules.
 nft add rule ip tvguard_x86 tvg_count accept
 if "$FW" audit; then echo "tampered table audited clean" >&2; exit 1; fi

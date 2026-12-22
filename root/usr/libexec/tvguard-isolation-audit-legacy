@@ -19,6 +19,11 @@ if command -v uci >/dev/null 2>&1; then
     IP="$(uci -q get tvguard.main.ip || echo "$IP")"
     IFACE="$(uci -q get tvguard.main.interface || echo "$IFACE")"
 fi
+MAC="$(uci -q get tvguard.main.mac || :)"
+if [ -n "$MAC" ]; then
+    [ "${#MAC}" = 17 ] && [ "$MAC" != 00:00:00:00:00:00 ] &&
+    printf '%s\n' "$MAC" | grep -Eq '^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$' || exit 2
+fi
 case "$IP" in ''|*[!0-9.]* ) echo "unsafe:invalid_tv_ip"; exit 1;; esac
 case "$IFACE" in ''|*[!a-zA-Z0-9_.:-]* ) echo "unsafe:invalid_interface"; exit 1;; esac
 
@@ -49,9 +54,10 @@ if ! raw="$(read_table raw 2>/dev/null)"; then
 fi
 
 # Token-level validation stays entirely in memory; no predictable /tmp files.
-if ! audit_reason="$(printf '%s\n' "$raw" | awk -v ip="$IP" -v iface="$IFACE" 'function die(msg) { print msg; bad=1; exit 1 }
+if ! audit_reason="$(printf '%s\n' "$raw" | awk -v mac="$MAC" -v ip="$IP" -v iface="$IFACE" 'function die(msg) { print msg; bad=1; exit 1 }
 function hosteq(v) { return v==ip || v==ip "/32" }
 function core_hook(   i,hi,hs,hj) {
+    if(mac!="") return NF==10 && $3=="-i" && $4==iface && $5=="-m" && $6=="mac" && $7=="--mac-source" && tolower($8)==mac && $9=="-j" && $10=="TVG_RAW"
     hi=hs=hj=0
     for (i=3;i<=NF;i++) {
         if ($i=="-i" && i<NF && $(i+1)==iface) { hi=1; i++; continue }
@@ -92,6 +98,7 @@ $1=="-N" {
 }
 
 $1=="-A" && $2=="TVG_RAW" {
+    if(mac!="" && $0=="-A TVG_RAW -p udp -m udp --sport 68 --dport 67 -j RETURN" && !count_rule) {dhcp++; next}
     if ($3=="-m" && $4=="comment" && $5=="--comment" &&
         $6=="TVG_COUNT" && NF==6) { count_rule++; next }
     if ($3=="-p" && $4=="tcp" && $5=="-m" && $6=="comment" &&
@@ -152,6 +159,7 @@ END {
 
     # Installed/core state must be complete and unique. This also prevents a
     # future broad duplicate hook from affecting non-TV clients.
+    if(mac!="" && (dhcp!=1 || rx_lan || rx_local)) die("invalid_mac_scope")
     if (raw_chain!=1) die("raw_chain_count_" raw_chain)
     if (gate_chain!=1) die("gate_chain_count_" gate_chain)
     if (count_rule!=1) die("count_rule_count_" count_rule)

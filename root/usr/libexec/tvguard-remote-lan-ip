@@ -4,7 +4,9 @@ set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 command -v ip >/dev/null 2>&1 || exit 1
-address="$(ip -4 -o addr show dev br-lan scope global 2>/dev/null |
+dev="$(/usr/libexec/tvguard-device lan)"
+[ -n "$dev" ] || exit 1
+address="$(ip -4 -o addr show dev "$dev" scope global 2>/dev/null |
     awk '$3=="inet" {split($4,a,"/"); print a[1]; exit}')"
 [ -n "$address" ] || exit 1
 printf '%s\n' "$address" | awk -F. '

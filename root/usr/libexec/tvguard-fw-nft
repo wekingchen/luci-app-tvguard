@@ -8,6 +8,11 @@ export PATH
 TABLE=tvguard_x86
 IP="$(uci -q get tvguard.main.ip || echo 192.168.101.76)"
 IFACE="$(uci -q get tvguard.main.interface || echo br-lan)"
+MAC="$(uci -q get tvguard.main.mac || :)"
+if [ -n "$MAC" ]; then
+    [ "${#MAC}" = 17 ] && [ "$MAC" != 00:00:00:00:00:00 ] &&
+    printf '%s\n' "$MAC" | grep -Eq '^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$' || exit 2
+fi
 NFT="$(command -v nft)"
 REPLY="$(uci -q get tvguard.main.observe_reply || echo 0)"
 [ "$REPLY" = 1 ] || REPLY=0
@@ -24,6 +29,7 @@ valid_scope() {
     [ "$(printf '%s' "$2" | wc -c)" -le 15 ]
 }
 valid_scope "$IP" "$IFACE" || { echo "TVGuard: invalid IPv4 or interface" >&2; exit 2; }
+[ -z "$MAC" ] || { IP="$MAC"; REPLY=0; }
 die() { echo "TVGuard: $*" >&2; exit 1; }
 tables() { "$NFT" list tables; }
 table_exists() {
@@ -38,12 +44,17 @@ flow_safe() {
 # Canonical expected schema. Only exact, fully TV-scoped rules are owned.
 emit_schema() {
     ip="$1"; iface="$2"; verdict="$3"; reply="$4"
+    match="ip saddr $ip"
+    case "$ip" in *:*) match="ether saddr $ip";; esac
     cat <<EOF
 table ip $TABLE {
 chain tvg_gate {
 $verdict
 }
 chain tvg_count {
+EOF
+    case "$ip" in *:*) echo 'udp sport 68 udp dport 67 return';; esac
+    cat <<EOF
 counter comment "TVG_COUNT"
 ip protocol tcp counter comment "TVG_TCP"
 ip protocol udp counter comment "TVG_UDP"
@@ -51,7 +62,7 @@ jump tvg_gate
 }
 chain tvg_pre {
 type filter hook prerouting priority -301; policy accept;
-iifname "$iface" ip saddr $ip jump tvg_count
+iifname "$iface" $match jump tvg_count
 }
 chain tvg_rx_lan {
 type filter hook prerouting priority -301; policy accept;
@@ -84,11 +95,16 @@ read_owned() {
     fi
     dump="$("$NFT" -s -y list table ip "$TABLE" 2>/dev/null)" || return 2
     scope="$(printf '%s\n' "$dump" | awk '
-        $1=="iifname" && $3=="ip" && $4=="saddr" && $6=="jump" &&
+        $1=="iifname" && ($3=="ip" || $3=="ether") && $4=="saddr" && $6=="jump" &&
         $7=="tvg_count" && NF==7 {gsub(/"/,"",$2); print $5,$2; n++}
         END {if(n!=1) exit 1}')" || return 1
     set -- $scope
-    [ "$#" -eq 2 ] && valid_scope "$1" "$2" || return 1
+    [ "$#" -eq 2 ] || return 1
+    case "$1" in
+        *:*) printf '%s\n' "$1" | grep -Eq '^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$' &&
+             valid_scope 1.1.1.1 "$2" || return 1;;
+        *) valid_scope "$1" "$2" || return 1;;
+    esac
     OLD_IP="$1"; OLD_IFACE="$2"
     actual="$(printf '%s\n' "$dump" | normalize)"
     for verdict in return drop; do
@@ -103,7 +119,8 @@ read_owned() {
     done
     return 1
 }
-owned_or_die() { read_owned || die "foreign/incomplete nft table; refusing modification"; }
+owned_or_[ -z "$MAC" ] || { IP="$MAC"; REPLY=0; }
+die() { read_owned || die "foreign/incomplete nft table; refusing modification"; }
 set_verdict() {
     case "$1" in 0) VERDICT=return;; 1) VERDICT=drop;; *) exit 2;; esac
     # Defense in depth: a direct call cannot bypass the two-key gate.

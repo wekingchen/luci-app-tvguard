@@ -1245,6 +1245,51 @@ status() {
         "$CAL_LAST_LABEL" "$CAL_LAST_APP" "$CAL_LAST_SESSION" "$CAL_LAST_SAMPLES" "$CAL_LAST_DURATION" "$CAL_LAST_FINISHED" "$CAL_LAST_RESULT"
 }
 mkdir -p /var/run "$DIR"
+bind_device() {
+    [ "$#" = 3 ] || exit 2
+    [ "$DATA_MODE" = persistent ] || { echo '持久存储不可用' >&2; exit 1; }
+    [ "$(uci -q get tvguard.main.enforce)" = 0 ] &&
+    [ "$(uci -q get tvguard.main.allow_enforcement)" = 0 ] ||
+        { echo '请先关闭正式控制及授权' >&2; exit 1; }
+    [ -z "$(uci changes tvguard)" ] || { echo '请先应用其他设置' >&2; exit 1; }
+    target="$(/usr/libexec/tvguard-device check "$@")" || exit 1
+    newmac=''
+    if [ "$2" = mac ]; then newmac="$3"; fi
+    "$AUDIT" >/dev/null || exit 1
+    backup="$(mktemp /etc/config/.tvguard-bind.XXXXXX)"
+    cp /etc/config/tvguard "$backup" || exit 1
+    restore_binding() {
+        trap - HUP INT TERM
+        "$FW" remove || :
+        uci revert tvguard || :
+        mv -f "$backup" /etc/config/tvguard || exit 1
+        "$DATA" config-sync || :
+        "$FW" sync || echo '恢复防火墙失败，请检查' >&2
+        echo '绑定失败，已恢复原配置' >&2
+        exit 1
+    }
+    trap restore_binding HUP INT TERM
+    set_mac() {
+        if [ -n "$newmac" ]; then uci set "tvguard.main.mac=$newmac"
+        elif uci -q get tvguard.main.mac >/dev/null; then uci delete tvguard.main.mac
+        else return 0; fi
+    }
+    "$FW" remove && uci set "tvguard.main.interface=$1" &&
+        uci set "tvguard.main.ip=$target" &&
+        set_mac &&
+        uci commit tvguard && "$FW" sync &&
+        [ "$("$FW" inspect)" = allowed ] && "$AUDIT" >/dev/null &&
+        "$DATA" config-sync || restore_binding
+    trap - HUP INT TERM
+    rm -f "$backup" "$AGENT_LATEST" /var/run/tvguard.binding
+    LAST_EPOCH=0
+    LAST_PACKET_EPOCH=0
+    save_runtime
+    persist
+    event binding "电视绑定已更新 $target / $1"
+    echo "$target"
+}
+
 config
 case "${1:-}" in
     status)
@@ -1277,6 +1322,7 @@ case "${1:-}" in
     learning)
         cat "$DIR/learning-last.txt" 2>/dev/null || echo "暂无学习分析"
         exit 0 ;;
+    bind) lock; load_state; NOW="$(date +%s)"; shift; bind_device "$@"; exit 0 ;;
     tick|mode|bonus|enforce|sync|calibrate|bark-test)
         lock
         load_state

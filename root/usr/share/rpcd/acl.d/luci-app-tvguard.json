@@ -3,6 +3,7 @@
     "description": "TV Guard status, configuration and explicitly authorized actions",
     "read": {
       "file": {
+        "/usr/libexec/tvguard-device": ["exec"],
         "/usr/libexec/tvguard-status": [
           "exec"
         ],

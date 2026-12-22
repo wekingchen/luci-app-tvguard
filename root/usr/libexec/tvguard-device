@@ -1,0 +1,89 @@
+#!/bin/sh
+set -eu
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+fail() { echo "$*" >&2; exit 1; }
+lan() {
+    ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.l3_device'
+}
+valid_mac() {
+    printf '%s\n' "$1" | awk -F: 'NR!=1 || NF!=6 || $0=="00:00:00:00:00:00" || $1!~/[02468ace]$/ {exit 1}
+    {for(i=1;i<=6;i++) if($i!~/^[a-f0-9][a-f0-9]$/) exit 1}'
+}
+valid_ip() {
+    printf '%s\n' "$1" | awk -F. 'NR!=1 || NF!=4 || $1==0 || $1==127 || $1>=224 {exit 1}
+    {for(i=1;i<=4;i++) if($i!~/^[0-9]+$/ || $i>255 || $i~/^0[0-9]/)exit 1}'
+}
+direct() {
+    valid_ip "$1" || return 1
+    route="$(ip -4 route get "$1" 2>/dev/null)" || return 1
+    case " $route " in *" via "*|*" local "*|*" broadcast "*) return 1;; *" dev $2 "*) return 0;; *) return 1;; esac
+}
+neighbors() {
+    ip -4 neigh show dev "$1" 2>/dev/null | awk '
+    $NF~/^(REACHABLE|DELAY|PROBE|PERMANENT|STALE)$/ {
+        for(i=2;i<NF;i++)if($i=="lladdr")print $1,tolower($(i+1)),$NF
+    }'
+}
+resolve() {
+    neighbors "$1" | awk -v mac="$2" '$2==mac && $3!="STALE"{ip=$1;n++} END{if(n!=1)exit 1;print ip}'
+}
+case "$1" in
+    lan) lan;;
+    list)
+        printf 'lan %s\n' "$(lan || :)"
+        ip -o -4 addr show scope global | awk '{sub(/@.*/,"",$2);print $2}' | sort -u |
+        while read -r dev; do
+            echo "dev $dev"
+            neighbors "$dev" | awk -v d="$dev" '{print "host",d,$0}'
+            ip -6 addr show dev "$dev" scope global 2>/dev/null | grep -q inet6 && echo "ipv6 $dev" || :
+        done
+        if [ -r /var/run/tvguard.binding ]; then cat /var/run/tvguard.binding; fi
+        ;;
+    check)
+        dev="$2"; mode="$3"; value="$4"
+        case "$dev" in ''|lo|-*|*[!a-zA-Z0-9_.:-]*) fail '接口无效';; esac
+        [ -d "/sys/class/net/$dev" ] || fail '接口不存在'
+        case "$mode" in
+            mac)
+                valid_mac "$value" || fail '请输入有效的单播 MAC 地址（小写）'
+                ip="$(resolve "$dev" "$value")" || fail '未找到唯一的活动地址，请唤醒电视后重试'
+                if [ "$(/usr/libexec/tvguard-x86-backend)" = legacy ]; then
+                    iptables -m mac -h >/dev/null 2>&1 || fail '缺少 iptables MAC 匹配模块'
+                fi;;
+            ip) ip="$value";;
+            *) exit 2;;
+        esac
+        direct "$ip" "$dev" || fail '仅支持所选接口的直连单播 IPv4'
+        ip -4 route show default | awk -v v="$ip" '$3==v{exit 1}' || fail '不能绑定默认网关'
+        echo "$ip";;
+    current|refresh|authorize)
+        dev="$(uci -q get tvguard.main.interface)"
+        mac="$(uci -q get tvguard.main.mac || :)"
+        if [ -n "$mac" ]; then
+            valid_mac "$mac" || exit 1
+            if [ "$1" = authorize ]; then
+                direct "$2" "$dev" || exit 1
+                neighbors "$dev" | awk -v mac="$mac" -v ip="$2" '$1==ip && $2==mac{matchip++} END{exit matchip!=1}'
+                exit $?
+            fi
+            ip="$(resolve "$dev" "$mac")" || exit 1
+            direct "$ip" "$dev" || exit 1
+        else
+            ip="$(uci -q get tvguard.main.ip)"
+            valid_ip "$ip" || exit 1
+        fi
+        case "$1" in
+            authorize) [ "$ip" = "$2" ];;
+            current) echo "$ip";;
+            refresh)
+                f=/var/run/tvguard.binding
+                old="$(awk 'NR==1{print $2}' "$f" 2>/dev/null || :)"
+                if [ "$old" != "$ip" ]; then
+                    echo "last $ip $(date +%s) $old" > "$f.$$"
+                    mv "$f.$$" "$f"
+                fi;;
+        esac;;
+    *) exit 2;;
+esac

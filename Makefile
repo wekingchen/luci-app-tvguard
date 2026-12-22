@@ -1,8 +1,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-tvguard
-PKG_VERSION:=0.1.16
-PKG_RELEASE:=28
+PKG_VERSION:=0.1.17
+PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=TV Guard contributors
 

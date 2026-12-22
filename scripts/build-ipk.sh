@@ -5,8 +5,8 @@
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-VERSION="${1:-0.1.16}"
-RELEASE="${2:-28}"
+VERSION="${1:-0.1.17}"
+RELEASE="${2:-1}"
 OUT="$ROOT/dist"
 PACKAGE="luci-app-tvguard"
 ARCH="x86_64"
