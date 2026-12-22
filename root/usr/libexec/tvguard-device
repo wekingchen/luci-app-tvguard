@@ -8,10 +8,12 @@ lan() {
     ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.l3_device'
 }
 valid_mac() {
+    [ "${#1}" = 17 ] || return 1
     printf '%s\n' "$1" | awk -F: 'NR!=1 || NF!=6 || $0=="00:00:00:00:00:00" || $1!~/[02468ace]$/ {exit 1}
     {for(i=1;i<=6;i++) if($i!~/^[a-f0-9][a-f0-9]$/) exit 1}'
 }
 valid_ip() {
+    case "$1" in ''|*[!0-9.]*) return 1;; esac
     printf '%s\n' "$1" | awk -F. 'NR!=1 || NF!=4 || $1==0 || $1==127 || $1>=224 {exit 1}
     {for(i=1;i<=4;i++) if($i!~/^[0-9]+$/ || $i>255 || $i~/^0[0-9]/)exit 1}'
 }
@@ -39,6 +41,9 @@ case "$1" in
             neighbors "$dev" | awk -v d="$dev" '{print "host",d,$0}'
             ip -6 addr show dev "$dev" scope global 2>/dev/null | grep -q inet6 && echo "ipv6 $dev" || :
         done
+        if [ -r /tmp/dhcp.leases ]; then
+            awk '$2~/^[0-9a-fA-F:]+$/ && $3~/^[0-9.]+$/ {print "lease",$3,tolower($2)}' /tmp/dhcp.leases
+        fi
         if [ -r /var/run/tvguard.binding ]; then cat /var/run/tvguard.binding; fi
         ;;
     check)

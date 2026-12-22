@@ -1284,9 +1284,8 @@ bind_device() {
     rm -f "$backup" "$AGENT_LATEST" /var/run/tvguard.binding
     LAST_EPOCH=0
     LAST_PACKET_EPOCH=0
-    save_runtime
-    persist
     event binding "电视绑定已更新 $target / $1"
+    persist
     echo "$target"
 }
 

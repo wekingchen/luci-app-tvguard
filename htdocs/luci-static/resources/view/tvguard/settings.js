@@ -188,6 +188,11 @@ return view.extend({
                 hosts.forEach(function(r,i){
                     if(r[1]===dev.value) picker.appendChild(opt(String(i),r[2]+' · '+r[3]+(r[4]==='STALE'?'（缓存）':'')));
                 });
+                rows.forEach(function(r){
+                    if(r[0] !== 'lease' || dev.value !== lan || hosts.some(function(h){return h[1]===lan && (h[2]===r[1] || h[3]===r[2]);})) return;
+                    hosts.push(['host',lan,r[1],r[2],'STALE']);
+                    picker.appendChild(opt(String(hosts.length-1),r[1]+' · '+r[2]+'（DHCP 租约）'));
+                });
                 value.placeholder = mode.value==='mac'?'AA:BB:CC:DD:EE:FF':'电视 IPv4';
                 value.value = dev.value===savedDev ? (mode.value==='mac'?savedMac:savedIP) : '';
                 warning.textContent = rows.some(function(r){return r[0]==='ipv6' && r[1]===dev.value;}) ?
