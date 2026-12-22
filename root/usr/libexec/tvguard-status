@@ -1,6 +1,8 @@
 #!/bin/sh
 # Read-only wrapper: a LuCI read ACL cannot execute the mutating controller.
 case "${1:-status}" in
+    list) exec /usr/libexec/tvguard-device list ;;
+    check) [ "$#" = 4 ] || exit 2; exec /usr/libexec/tvguard-device check "$2" "$3" "$4" ;;
     status) exec /usr/libexec/tvguardctl status ;;
     brief) exec /usr/libexec/tvguardctl brief ;;
     evidence) exec /usr/libexec/tvguardctl evidence ;;

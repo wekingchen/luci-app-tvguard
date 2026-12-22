@@ -91,6 +91,7 @@ printf '0\n' > "$T/offload"
 # Same hardware, new address; old address on another client.
 ip link add lan0 type veth peer name tv0
 ip addr add 10.80.0.1/24 dev lan0
+ip link set lan0 address 02:00:00:00:00:fe
 ip link set lan0 up
 ip link set tv0 address 02:00:00:00:00:01
 ip link set tv0 up
@@ -101,7 +102,7 @@ echo 02:00:00:00:00:01 > "$T/mac"
 send_frame() {
     python3 - "$1" "$2" <<'PYTHON'
 import socket,sys
-dst=bytes.fromhex(open('/sys/class/net/lan0/address').read().strip().replace(':',''))
+dst=bytes.fromhex('0200000000fe')
 src=bytes.fromhex(sys.argv[1])
 s=socket.socket(socket.AF_PACKET,socket.SOCK_RAW)
 s.bind(('tv0',0))

@@ -299,7 +299,7 @@ return view.extend({
         buttons = [enable, disable, enableLan, disableLan, pair, revoke, update];
 
         root = E('div', { 'class': 'tvg-console' }, [
-            E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.16-r28' }),
+            E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.17-r1' }),
             E('div', { 'class': 'tvg-header' }, [
                 E('div', {}, [
                     E('div', { 'class': 'tvg-page-heading', 'role': 'heading', 'aria-level': '1' }, 'TV Guard · 家长遥控'),
@@ -329,7 +329,7 @@ return view.extend({
                     E('details', { 'class': 'tvg-details' }, [
                         E('summary', {}, '关于局域网 HTTP'),
                         E('div', { 'class': 'tvg-details-body' },
-                            '仅绑定 br-lan 的私有 IPv4:18765，不对公网开放端口。HTTP 数据未经加密，配对码和 Cookie 可能被同网段攻击者截获，仅限可信家庭网络使用。')
+                            '仅绑定系统 LAN 的私有 IPv4:18765，不对公网开放端口。HTTP 数据未经加密，配对码和 Cookie 可能被同网段攻击者截获，仅限可信家庭网络使用。')
                     ])
                 ]),
                 E('section', { 'class': 'tvg-card tvg-card-wide' }, [

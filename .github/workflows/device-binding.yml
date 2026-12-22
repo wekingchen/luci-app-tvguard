@@ -34,6 +34,7 @@ jobs:
           sh scripts/build-ipk.sh 0.1.17 1
           python3 tests/verify-x86-ipk.py dist/luci-app-tvguard_0.1.17-1_x86_64.ipk
           sh scripts/build-n1.sh
+          python3 tests/verify-n1-binding.py dist/n1/*.ipk
           sha256sum dist/*.ipk dist/n1/*.ipk
       - uses: actions/upload-artifact@v4
         with:
