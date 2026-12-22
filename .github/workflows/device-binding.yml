@@ -16,7 +16,7 @@ jobs:
       - name: Install actual nftables test tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y nftables iproute2 iputils-ping
+          sudo apt-get install -y nftables iproute2 iputils-ping iptables
       - name: Validate scripts and LuCI syntax
         run: |
           set -eu
@@ -25,8 +25,10 @@ jobs:
           for f in htdocs/luci-static/resources/view/tvguard/*.js; do node -e 'new Function(require("fs").readFileSync(process.argv[1],"utf8"))' "$f"; done
       - name: Durable x86 root and overlay regression
         run: python3 tests/test-x86-storage.py
+      - run: sh tests/test-device.sh
+      - run: sudo unshare --net -- sh -x tests/test-binding-legacy.sh
       - name: Real kernel nftables isolation and scoped traffic regression
-        run: sudo unshare --net -- sh tests/test-x86-nft.sh
+        run: sudo unshare --net -- sh -x tests/test-x86-nft.sh
       - name: Build and verify x86_64 IPK
         run: |
           sh scripts/build-ipk.sh 0.1.17 1
