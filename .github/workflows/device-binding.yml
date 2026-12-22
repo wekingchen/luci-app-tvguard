@@ -29,6 +29,10 @@ jobs:
       - run: sudo unshare --net -- sh -x tests/test-binding-legacy.sh
       - name: Real kernel nftables isolation and scoped traffic regression
         run: sudo unshare --net -- sh -x tests/test-x86-nft.sh
+      - name: N1 policy, storage, learning, remote and upgrade regression
+        run: |
+          python3 tests/test-n1-trial.py
+          sh tests/n1-regression.sh
       - name: Build and verify x86_64 IPK
         run: |
           sh scripts/build-ipk.sh 0.1.17 1
@@ -36,8 +40,16 @@ jobs:
           sh scripts/build-n1.sh
           python3 tests/verify-n1-binding.py dist/n1/*.ipk
           sha256sum dist/*.ipk dist/n1/*.ipk
+      - uses: actions/checkout@v4
+        with:
+          ref: 5508b38e8a93fb4a5aa1c705bee669582c53be5b
+          path: stable-r27
+      - name: Reproduce and pin original r27 release for offline rollback
+        run: |
+          sh stable-r27/scripts/build-ipk.sh 0.1.16 27
+          sh scripts/n1-kit.sh stable-r27/dist
       - uses: actions/upload-artifact@v4
         with:
-          name: tvguard-v0.1.17-r1-candidate
-          path: dist/**/*.ipk
+          name: tvguard-n1-r2
+          path: dist/TVGuard-N1-r2.tar.gz
           if-no-files-found: error

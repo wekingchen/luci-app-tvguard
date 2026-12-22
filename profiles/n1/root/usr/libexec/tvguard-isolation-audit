@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+# N1 uses the audited r27 IPv4 path until MAC binding is explicitly enabled.
+if [ -n "$(uci -q get tvguard.main.mac || :)" ]; then
+    exec /usr/libexec/tvguard-isolation-audit-legacy "$@"
+fi
+exec /usr/libexec/tvguard-isolation-audit-r27 "$@"
