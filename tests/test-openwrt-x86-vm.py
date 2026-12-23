@@ -123,6 +123,28 @@ def wait_lan(timeout=60):
             time.sleep(2)
     raise RuntimeError("guest LAN not reachable")
 
+def wait_current(vm, address, timeout=90):
+    # Reachable neighbor entries may legitimately overlap after renumbering.
+    # Do not flush them or weaken the device resolver to manufacture a pass.
+    end = time.monotonic() + timeout
+    diagnostic = ""
+    while time.monotonic() < end:
+        try:
+            output = guest(vm, f'ping -c 2 -W 2 {address}; '
+                               'ip -4 neigh show dev br-lan; '
+                               f'ip -4 route get {address}; '
+                               'current="$(/usr/libexec/tvguard-device current || :)"; '
+                               'echo "resolved=$current"; '
+                               f'[ "$current" = {address} ]')
+            print(output, flush=True)
+            print(f"PASS: current MAC address resolved to {address}", flush=True)
+            return
+        except AssertionError as error:
+            diagnostic = str(error)
+            print(diagnostic, flush=True)
+            time.sleep(5)
+    raise AssertionError(f"MAC resolution did not converge: {diagnostic}")
+
 def check_gate(vm, state):
     guest(vm, f'[ "$(/usr/libexec/tvguard-fw inspect)" = {state} ]; '
               '[ "$(/usr/libexec/tvguard-isolation-audit)" = ok ]')
@@ -177,10 +199,9 @@ def test(vm):
     client("ip", "addr", "add", NEW + "/24", "dev", CLIENT)
     client("ip", "route", "replace", "default", "via", LAN)
     ping(LAN)
-    # Remove only the simulated guest's old neighbor entry, matching normal
-    # expiration; separate Linux kernel tests exercise stale-neighbor ambiguity.
-    guest(vm, f'ip neigh del {OLD} dev br-lan 2>/dev/null || :; ping -c 2 -W 2 {NEW}; '
-              f'[ "$(/usr/libexec/tvguard-device current)" = {NEW} ]')
+    # Prove real traffic works before waiting for the old neighbor to age.
+    probe_http()
+    wait_current(vm, NEW)
     probe_http()
     guest(vm, 'uci set tvguard.main.allow_enforcement=1; uci commit tvguard; '
               '/usr/libexec/tvguardctl mode locked; /usr/libexec/tvguardctl enforce on')
@@ -200,7 +221,7 @@ def test(vm):
     prompt(vm)
     wait_guest_ready(vm)
     wait_lan()
-    guest(vm, f"ping -c 2 -W 2 {NEW}")
+    wait_current(vm, NEW)
     guest(vm, f'[ "$(uci get tvguard.main.mac)" = {MAC} ]; '
               f'[ "$(/usr/libexec/tvguard-device current)" = {NEW} ]; '
               'sha256sum -c /etc/tvg-vm-key.sha; /etc/init.d/tvguard running; '
