@@ -27,6 +27,7 @@ jobs:
       - name: Durable x86 root and overlay regression
         run: python3 tests/test-x86-storage.py
       - run: sh tests/test-device.sh
+      - run: sh tests/test-nft-normalize.sh
       - run: sudo unshare --net -- sh -x tests/test-binding-legacy.sh
       - name: Real kernel nftables isolation and scoped traffic regression
         run: sudo unshare --net -- sh -x tests/test-x86-nft.sh

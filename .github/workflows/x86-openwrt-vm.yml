@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/x86-openwrt-vm.yml'
       - 'tests/test-openwrt-x86-vm.py'
+      - 'root/usr/libexec/tvguard-fw-nft'
+      - 'ipkg/postinst'
   workflow_dispatch:
 permissions:
   contents: read

@@ -81,9 +81,12 @@ EOF
     printf '}\n}\n'
 }
 normalize() {
-    # nft -s suppresses stateful values; tolerate versions that print zeros.
-    sed -E 's/counter packets [0-9]+ bytes [0-9]+/counter/g; s/"//g' |
-        tr -d '[:space:]'
+    # BusyBox tr on OpenWrt can interpret [:space:] as literal letters.
+    # Canonicalize indentation and blank lines; retain token boundaries,
+    # rule boundaries, quoted literals and every verdict/scope/priority.
+    # nft -s suppresses counters; tolerate versions that include values.
+    sed -E 's/counter packets [0-9]+ bytes [0-9]+/counter/g' |
+        awk 'NF { $1=$1; print }'
 }
 # Determine old scope and gate only from an exact valid table, not a stale
 # local ownership flag. Permit reconfiguration after changing the TV IP.

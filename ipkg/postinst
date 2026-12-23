@@ -191,6 +191,18 @@ fi
 /etc/init.d/rpcd reload 2>/dev/null || :
 /etc/init.d/tvguard enable
 /etc/init.d/tvguard start || { echo 'TVGuard: core service startup failed' >&2; exit 1; }
+# rc.common/procd can return success even if the core init hook failed.
+# Never report a successful x86 install with an unusable firewall.
+if [ "$backend" = nft ]; then
+    /usr/libexec/tvguard-isolation-audit | grep -qx ok ||
+        { echo 'TVGuard: post-install nft isolation audit failed' >&2; exit 1; }
+    case "$(/usr/libexec/tvguard-fw inspect)" in
+        allowed|blocked) : ;;
+        *) echo 'TVGuard: post-install nft gate unavailable' >&2; exit 1 ;;
+    esac
+    /etc/init.d/tvguard running ||
+        { echo 'TVGuard: core not running after install' >&2; exit 1; }
+fi
 
 # Core stays up even if the integrated bridge setup fails.
 if [ ! -x /usr/libexec/tvguard-agent-bridge-setup ]; then
