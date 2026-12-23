@@ -170,21 +170,42 @@ def boot(log):
 # Serve longer checks with the same isolated fixture as the package. The boot
 # console's line editor can truncate a pasted long command before its closing quote.
 MIGRATION_FIXTURE = r"""#!/bin/sh
-set -eu
+set -e
 umask 077
-T=/usr/libexec/tvguard-portable
+# Exercise rpcd's real file.exec route, the transport behind LuCI fs.exec().
+# JSON-encode arguments with OpenWrt's own library, never via shell evaluation.
+. /usr/share/libubox/jshn.sh
+transfer() {
+    json_init
+    json_add_string command /usr/libexec/tvguard-portable
+    json_add_array params
+    for arg in "$@"; do json_add_string "" "$arg"; done
+    json_close_array
+    result=$(ubus -t 60 call file exec "$(json_dump)") || return 1
+    rc=$(jsonfilter -s "$result" -e '@.code')
+    if [ "$rc" != 0 ]; then jsonfilter -s "$result" -e '@.stderr' >&2; return 1; fi
+    jsonfilter -s "$result" -e '@.stdout' || :
+}
 printf 'sample result\n' > /etc/tvguard/learning-last.txt
-receipt=$($T export learning plain)
+receipt=$(transfer export learning plain)
 id=${receipt%% *}
 test -n "$id"
-summary=$($T inspect "$id")
+# Exercise the same methods as the LuCI download and upload buttons, not just
+# restoring the cached export. This small fixture is exactly one chunk.
+test "${receipt#* }" -le 12288
+chunk=$(transfer part "$id" 0)
+test -n "$chunk"
+transfer clear "$id"
+id=$(transfer begin)
+transfer append "$id" 0 "$chunk"
+summary=$(transfer inspect "$id")
 h=${summary%% *}
 printf 'changed\n' > /etc/tvguard/learning-last.txt
-$T apply "$id" "$h" learning plain
+transfer apply "$id" "$h" learning plain
 grep -qx 'sample result' /etc/tvguard/learning-last.txt
 test "$(uci get tvguard.main.allow_enforcement)" = 0
 test "$(/usr/libexec/tvguard-fw inspect)" = allowed
-$T undo
+transfer undo
 grep -qx changed /etc/tvguard/learning-last.txt
 echo "PASS: OpenWrt migration, disarm and undo"
 b=/tmp/tvg-sysupgrade-backup.tar.gz

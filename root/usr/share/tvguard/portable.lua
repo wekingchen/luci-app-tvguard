@@ -253,6 +253,30 @@ local function restore(t,mode,secret)
   atomic(D.."/.portable-last",s);assert(os.remove(D.."/.portable-pending"));cmd("sync");transaction=nil
   if old and old~=s then ok("rm -rf "..q(old)) end
 end
+-- Standard OpenWrt BusyBox does not enable the base64 applet. Keep chunks
+-- bounded and use Lua 5.1 arithmetic; never pass user bytes through a shell.
+local alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local index={};for i=1,64 do index[alphabet:byte(i)]=i-1 end
+local floor=math.floor
+local function enc64(s)
+  local out={}
+  local function c(n) return alphabet:sub(n+1,n+1) end
+  for i=1,#s,3 do local a,b,d=s:byte(i,i+2)
+    out[#out+1]=c(floor(a/4))..c((a%4)*16+floor((b or 0)/16))..(b and c((b%16)*4+floor((d or 0)/64)) or "=")..(d and c(d%64) or "=")
+  end
+  return table.concat(out)
+end
+local function dec64(s)
+  need(type(s)=="string" and #s>0 and #s<=CHUNK*4/3 and #s%4==0,"分块长度无效")
+  local out={}
+  for i=1,#s,4 do local x,y,z,w=s:byte(i,i+3);local a,b,c,d=index[x],index[y],index[z],index[w]
+    need(a and b and (c or z==61) and (d or w==61),"分块含未知字符")
+    if z==61 then need(w==61 and i+3==#s and b%16==0,"填充无效")
+    elseif w==61 then need(i+3==#s and c%4==0,"填充无效") end
+    out[#out+1]=string.char(a*4+floor(b/16))..(c and string.char((b%16)*16+floor(c/4)) or "")..(d and string.char((c%4)*64+d) or "")
+  end
+  return table.concat(out)
+end
 local function transfer()
   directory(run,true);cmd("chmod 700 "..q(run));tmp=capture("mktemp -d "..q(run.."/job.XXXXXX"))
 end
@@ -281,14 +305,16 @@ local function main()
   verifyid(arg[2])
   if op=="clear" then os.remove(payload);os.remove(run.."/ticket");return end
   if op=="append" then
-    local s=arg[4];need(s and #s>0 and #s<=CHUNK*4/3 and #s%4==0 and s:match("^[%w%+/]+=*$"),"分块无效")
-    local n=tonumber(arg[3]);need(n and n==tonumber(capture("wc -c < "..q(payload))) and n+math.floor(#s/4)*3<=MAX+2,"队列已改变或文件过大")
-    write(tmp.."/chunk",s);cmd("base64 -d "..q(tmp.."/chunk").." >> "..q(payload));return
+    local v=dec64(arg[4]);local n=tonumber(arg[3])
+    need(regular(payload) and n and n>=0 and n+#v<=MAX,"文件过大或无效")
+    local f=assert(io.open(payload,"r+b"));local size=assert(f:seek("end"))
+    if n~=size then f:close();error("队列已改变",0) end
+    assert(f:write(v));assert(f:close());return
   end
   if op=="part" then
     local n=tonumber(arg[3]);need(n and n>=0 and n<=MAX and n%CHUNK==0)
-    need(regular(payload));cmd("dd if="..q(payload).." of="..q(tmp.."/chunk").." bs="..CHUNK.." skip="..string.format("%d",n/CHUNK).." count=1 2>/dev/null")
-    print((capture("base64 "..q(tmp.."/chunk")):gsub("%s","")));return
+    need(regular(payload));local f=assert(io.open(payload,"rb"));assert(f:seek("set",n))
+    local v=f:read(CHUNK) or "";f:close();print(enc64(v));return
   end
   local t,hash=unpackblob(read(payload,MAX))
   if op=="inspect" then print(hash.." "..summary(t).."；目标绑定："..get("mac").." / "..capture("/usr/libexec/tvguard-device current 2>/dev/null || :"));return end

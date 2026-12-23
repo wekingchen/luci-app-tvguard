@@ -43,6 +43,18 @@ case "$1" in
 def main():
  with tempfile.TemporaryDirectory() as s:
     n,x=Fixture(P(s)/"N","n1"),Fixture(P(s)/"X","x86")
+    # The codec must work without a base64 binary on stock OpenWrt.
+    assert "base64 -d " not in SRC and 'capture("base64 ' not in SRC
+    import random
+    rng=random.Random(17)
+    for length in (1,2,3,127,12287,12288,12289,24579):
+        raw=bytes(rng.randrange(256) for _ in range(length));token=n.upload(raw)
+        result=b"".join(base64.b64decode(n.go("part",token,i),validate=True) for i in range(0,length,12288))
+        assert result==raw
+    token=n.go("begin")
+    for invalid in ("=AAA","YW=J","aa==","aa=a","AAAA====","A","AAA!"):
+        n.go("append",token,0,invalid,good=False)
+    assert n.go("part",token,0)==""
     csv=b"1720000000,1720000000-1,playing,com.test.app,176,13,163,4096\n"
     for src,dst in [(n,x),(x,n)]:
         (src.data/"calibration-v3.csv").write_bytes(csv)
