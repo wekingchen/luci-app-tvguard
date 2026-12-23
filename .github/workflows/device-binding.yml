@@ -36,8 +36,8 @@ jobs:
           sh tests/n1-regression.sh
       - name: Build and verify x86_64 IPK
         run: |
-          sh scripts/build-ipk.sh 0.1.17 4
-          python3 tests/verify-x86-ipk.py dist/luci-app-tvguard_0.1.17-4_x86_64.ipk
+          sh scripts/build-ipk.sh 0.1.18 1
+          python3 tests/verify-x86-ipk.py dist/luci-app-tvguard_0.1.18-1_x86_64.ipk
           sh scripts/build-n1.sh
           python3 tests/verify-n1-binding.py dist/n1/*.ipk
           sha256sum dist/*.ipk dist/n1/*.ipk
@@ -51,12 +51,12 @@ jobs:
           sh scripts/n1-kit.sh stable-r27/dist
       - uses: actions/upload-artifact@v4
         with:
-          name: tvguard-n1-r4
-          path: dist/TVGuard-N1-r4.tar.gz
+          name: tvguard-n1-v018-r1
+          path: dist/TVGuard-N1-v018-r1.tar.gz
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
-          name: tvguard-x86-r4
-          path: dist/luci-app-tvguard_0.1.17-4_x86_64.ipk
+          name: tvguard-x86-v018-r1
+          path: dist/luci-app-tvguard_0.1.18-1_x86_64.ipk
           if-no-files-found: error

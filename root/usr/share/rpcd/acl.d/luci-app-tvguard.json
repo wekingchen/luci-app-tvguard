@@ -30,6 +30,9 @@
         ],
         "/usr/libexec/tvguard-remote-manage": [
           "exec"
+        ],
+        "/usr/libexec/tvguard-portable": [
+          "exec"
         ]
       },
       "uci": [

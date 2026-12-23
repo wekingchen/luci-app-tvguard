@@ -1,0 +1,305 @@
+-- Portable backup schema v1. No generic archive extraction, UCI import, or shell state restore.
+local MAX, ITEM, CHUNK = 4194304, 1048576, 12288
+local run, ctlLock = "/var/run/tvguard-portable", "/var/run/tvguard.lock"
+local data, fw, audit = "/usr/libexec/tvguard-data", "/usr/libexec/tvguard-fw", "/usr/libexec/tvguard-isolation-audit"
+local cfg, ram = "/etc/config/tvguard", "/var/run/tvguard.state"
+local D, profile, remote, tmp, locked, transaction
+local function need(v,m) if not v then error(m or "操作未完成",0) end return v end
+local function q(s) return "'" .. s:gsub("'","'\\''") .. "'" end
+local function ok(cmd) local a=os.execute(cmd); return a==0 or a==true end
+local function cmd(s) need(ok(s),"系统检查或文件操作失败") end
+local function capture(s)
+  local p=assert(io.popen("("..s..") && printf '\\nTVG_OK'"))
+  local v=p:read("*a"); p:close()
+  need(v:sub(-7)=="\nTVG_OK","外部检查失败")
+  return (v:sub(1,-8):gsub("\n$",""))
+end
+local function islink(p) return ok("test -L "..q(p)) end
+local function present(p) return ok("test -e "..q(p)) end
+local function regular(p)
+  need(not islink(p),"拒绝符号链接")
+  if not present(p) then return false end
+  need(ok("test -f "..q(p)) and capture("ls -ldn "..q(p)):match("^%S+%s+(%d+)%s")=="1","拒绝特殊文件或硬链接")
+  return true
+end
+local function directory(p,create)
+  need(not islink(p),"目录不能是符号链接")
+  if not present(p) and create then cmd("mkdir -m 700 "..q(p)) end
+  need(ok("test -d "..q(p)),"目录不可用")
+end
+local function read(p,limit)
+  if not regular(p) then return nil end
+  local f=assert(io.open(p,"rb")); local s=f:read((limit or ITEM)+1) or "";f:close()
+  need(#s<=(limit or ITEM),"数据超过大小限制");return s
+end
+local function write(p,s)
+  regular(p)
+  local f=assert(io.open(p,"wb"));assert(f:write(s));assert(f:close())
+end
+local function atomic(p,s)
+  regular(p)
+  if s==nil then if present(p) then assert(os.remove(p)) end;return end
+  local t=capture("mktemp "..q(p..".XXXXXX"));write(t,s)
+  local a,b=os.rename(t,p); if not a then os.remove(t);error(b) end
+end
+local function hex(s,n) return type(s)=="string" and #s==n and s:match("^[0-9a-f]+$") end
+local function lines(s,fn) if #s>0 then need(s:sub(-1)=="\n","记录不完整") end; for l in s:gmatch("([^\n]*)\n") do fn(l) end end
+local function root()
+  D=capture(data.." persistent-root")
+  if D=="/etc/tvguard" then profile="x86";remote=D.."/remote"
+  elseif D=="/mnt/mmcblk2p4/tvguard" then profile="n1";remote="/mnt/mmcblk2p4/tvguard-remote"
+  else error("未知存储布局",0) end
+  need(capture(data.." status")=="persistent|"..D.."|mounted","持久存储未就绪")
+  directory(D,false)
+  if profile=="n1" then need(capture("readlink -f /etc/tvguard")==D,"N1 数据链接异常") end
+end
+local function lock()
+  for i=1,6 do
+    if ok("mkdir "..q(ctlLock).." 2>/dev/null") then locked=true
+      -- Use the actual Lua PID; the standard controller clears dead PID owners.
+      write(ctlLock.."/pid", assert(io.open("/proc/self/stat")):read("*l"):match("^(%d+)").."\n");return
+    end
+    if i<6 then cmd("sleep 1") end
+  end
+  error("TVGuard 忙，请稍后重试",0)
+end
+local function unlock() if locked then os.remove(ctlLock.."/pid");cmd("rmdir "..q(ctlLock));locked=false end end
+local learn={"calibration-v3.csv","calibration-v4.csv","calibration-v5.csv","learning-sessions.csv","learning-last.txt"}
+local prefs={"weekday_minutes","weekend_minutes","max_bonus_minutes","allow_start","allow_end","silence_seconds","child_name","bark_daily_time"}
+local sensitive={"agent-bridge.key","bark_key","bark_key2","bark_server","generation","sessions"}
+local hist={"events.log","counters","binding"}
+local function set(t) local s={};for _,k in ipairs(t) do s[k]=true end;return s end
+local L,P,S,H=set(learn),set(prefs),set(sensitive),set(hist)
+local function get(k) return capture("uci -q get "..q("tvguard.main."..k).." || :") end
+local function clock(v) local h,m=v:match("^(%d%d):(%d%d)$");return h and tonumber(h)<24 and tonumber(m)<60 end
+local function number(v,n) return #v<=9 and v:match("^%d+$") and tonumber(v)<=n end
+local function date(v) return v:match("^%d%d%d%d%-%d%d%-%d%d$") end
+local function fields(s,sep) local t={};for x in (s..sep):gmatch("(.-)"..sep) do t[#t+1]=x end;return t end
+local function validate(k,v)
+  need(#v<=ITEM and not v:find("%z") and not v:find("[\001-\008\011-\031\127]"),"文件含不兼容内容")
+  if k=="origin" then return hex(v,32) end
+  if k=="platform" then return v=="n1" or v=="x86" end
+  if k=="binding" then return v=="" or (#v==17 and v:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$")) end
+  if k=="agent-bridge.key" then local s=v:gsub("\n$","");return hex(s,32) or hex(s,64) end
+  if k=="generation" then return hex(v:gsub("\n$",""),64) end
+  if k=="sessions" then
+    lines(v,function(l) local a=fields(l,"|");need(#a==5 and hex(a[1],64) and #a[2]<=12 and a[2]:match("^%d+$") and hex(a[3],64) and #a[4]<=12 and a[4]:match("^%d+$") and #a[5]<=48 and a[5]:match("^[%w ]+$"),"家长授权格式无效") end);return true
+  end
+  if P[k] or k:match("^bark_") then
+    if v:find("[\r\n\t]") or #v>256 then return false end
+    if k=="child_name" then return #v<=96 end
+    if k=="bark_key" or k=="bark_key2" then return v=="" or (#v>=6 and #v<=128 and v:match("^[%w_%-]+$")) end
+    if k=="bark_server" then return v:match("^https?://[%w%.:%[%]%-]+/?$") end
+    if k=="allow_start" or k=="allow_end" or k=="bark_daily_time" then return clock(v) end
+    return number(v,k=="silence_seconds" and 86400 or 1440)
+  end
+  if k=="counters" then
+    local a=fields(v,"|");return #a==4 and date(a[1]) and number(a[2],86400) and (a[3]=="none" or date(a[3])) and number(a[4],86400)
+  end
+  if L[k] or k=="events.log" then
+    if k:match("%.csv$") then
+      lines(v,function(l)
+        local a=fields(l,",")
+        need(#l<=8192 and a[1] and a[1]:match("^%d+$") and not l:find("[^%w_.,%+%-%~/:%$]"),"学习样本包含未识别字段")
+        if k=="calibration-v3.csv" then need(#a==8)
+        elseif k=="calibration-v4.csv" then need(#a==12)
+        elseif k=="calibration-v5.csv" then need(#a>=14 and #a<=26)
+        else need(#a>=18 and #a<=43) end
+      end)
+    end
+    return true
+  end
+  return false
+end
+local function counters()
+  local v=read(ram) or read(D.."/state");if not v then return nil end
+  local a={};for k,x in v:gmatch("([A-Z_]+)=([^\n]*)") do a[k]=x end
+  if not a.TODAY or not a.USED_S then return nil end
+  return table.concat({a.TODAY,a.USED_S,a.PREV_DATE or "none",a.PREV_WATCH_S or "0"},"|")
+end
+local function identity(create)
+  local p=D.."/.portable-id";local s=read(p)
+  if not s and create then s=capture("/usr/libexec/tvguard-random-hex 16");need(hex(s,32));atomic(p,s) end
+  if s then need(hex(s,32),"本机标识异常") end;return s
+end
+local function collect(mode,secret)
+  local t={origin=identity(true),platform=profile}
+  for _,k in ipairs(learn) do t[k]=read(D.."/"..k) end
+  if mode~="learning" then
+    t["events.log"]=read(D.."/events.log");t.counters=counters();t.binding=get("mac"):lower()
+    for _,k in ipairs(prefs) do local s=get(k);if s~="" then t[k]=s end end
+    if secret then
+      t["agent-bridge.key"]=read(D.."/agent-bridge.key")
+      for _,k in ipairs({"bark_key","bark_key2","bark_server"}) do local s=get(k);if s~="" then t[k]=s end end
+      if present(remote) then
+        directory(remote,false);t.generation=read(remote.."/generation")
+        if t.generation then
+          local g=t.generation:gsub("\n$","");need(hex(g,64))
+          local selected={}
+          need(not islink(remote.."/revoked"))
+          lines(read(remote.."/sessions") or "",function(l) local a=fields(l,"|");if hex(a[1],64) and a[3]==g and tonumber(a[2]) and (tonumber(a[2])==0 or tonumber(a[2])>os.time()) and not present(remote.."/revoked/"..a[1]) then selected[#selected+1]=l.."\n" end end)
+          t.sessions=table.concat(selected)
+        end
+      end
+    end
+  end
+  return t
+end
+local function digest(p) local s=capture("sha256sum "..q(p)):match("^(%x+)");need(hex(s,64));return s end
+local function pack(t)
+  local names={};for k in pairs(t) do names[#names+1]=k end;table.sort(names)
+  local b={"TVGUARD-MIGRATION 1\n"}
+  for _,k in ipairs(names) do need(validate(k,t[k]),"不支持的数据字段："..k);b[#b+1]=k.." "..#t[k].."\n"..t[k].."\n" end
+  b=table.concat(b);need(#b+72<=MAX,"备份超过 4 MiB");write(tmp.."/body",b)
+  return b.."SHA256 "..digest(tmp.."/body").."\n"
+end
+local function unpackblob(blob)
+  need(blob and #blob<=MAX,"备份为空或过大")
+  local body,hash=blob:match("^(.*)SHA256 ([0-9a-f]+)\n$")
+  need(body and hex(hash,64),"缺少完整性校验");write(tmp.."/body",body)
+  need(digest(tmp.."/body")==hash,"SHA256 不匹配")
+  local hdr="TVGUARD-MIGRATION 1\n";need(body:sub(1,#hdr)==hdr,"不支持的备份版本")
+  local t,i,count={},#hdr+1,0
+  while i<=#body do
+    local j=body:find("\n",i,true);need(j and j-i<=96)
+    local k,n=body:sub(i,j-1):match("^([%w.%-_]+) (%d+)$");need(k and #n<=7)
+    need(k=="origin" or k=="platform" or L[k] or P[k] or S[k] or H[k],"备份有未知项目")
+    n=tonumber(n);need(n<=ITEM and t[k]==nil and body:sub(j+n+1,j+n+1)=="\n","重复或截断的字段")
+    local v=body:sub(j+1,j+n);need(validate(k,v),"内容校验未通过："..k);t[k]=v;i=j+n+2;count=count+1
+  end
+  need(t.origin and t.platform and count>2,"没有可恢复的记录")
+  need((t.sessions~=nil)==(t.generation~=nil),"家长授权记录不完整")
+  return t,hash
+end
+local function paths()
+  local m={config=cfg,config_mirror=D.."/config/tvguard",state=D.."/state",runtime=ram,["agent-bridge.key"]=D.."/agent-bridge.key",generation=remote.."/generation",sessions=remote.."/sessions"}
+  for _,k in ipairs(learn) do m[k]=D.."/"..k end;m["events.log"]=D.."/events.log";return m
+end
+local function disarm()
+  cmd("uci set tvguard.main.enforce=0 && uci set tvguard.main.allow_enforcement=0 && uci commit tvguard")
+  cmd(fw.." sync");need(capture(fw.." inspect")=="allowed","防火墙未确认放行");cmd(audit.." >/dev/null")
+end
+local function snapshot(m)
+  local s=capture("mktemp -d "..q(D.."/.portable-snap.XXXXXX"))
+  local entries={}
+  need(regular(cfg),"没有可快照的本机配置")
+  for k,p in pairs(m) do
+    local v=read(p);if v then write(s.."/"..k,v) end
+    entries[#entries+1]=k.." "..(v and digest(s.."/"..k) or "absent")
+  end
+  table.sort(entries);write(s.."/manifest",table.concat(entries,"\n").."\n")
+  cmd("sync");return s
+end
+local function valid_snapshot(s,m)
+  directory(s,false)
+  local seen={};lines(need(read(s.."/manifest",8192),"缺少本机快照清单"),function(l)
+    local k,h=l:match("^([%w.%-_]+) (%S+)$");need(m[k] and not seen[k],"本机快照清单错误")
+    seen[k]=true
+    if h=="absent" then need(k~="config" and not regular(s.."/"..k))
+    else need(hex(h,64) and regular(s.."/"..k) and digest(s.."/"..k)==h,"本机快照校验失败") end
+  end)
+  for k in pairs(m) do need(seen[k],"本机快照不完整") end
+end
+local function recover(s,m,reboot)
+  valid_snapshot(s,m)
+  for k,p in pairs(m) do
+    if k=="runtime" and reboot then atomic(p,nil) else atomic(p,read(s.."/"..k)) end
+  end
+  disarm();cmd(data.." backup-config");cmd("sync");os.remove(D.."/.portable-pending");cmd("sync")
+end
+local function safe_snapshot(s)
+  return s and s:sub(1,#D+1)==D.."/" and s:sub(#D+2):match("^%.portable%-snap%.%w%w%w%w%w%w$") and not islink(s)
+end
+local function restore(t,mode,secret)
+  if mode=="local" then need(t.origin==identity(false) and t.platform==profile,"不是本机备份，请选跨设备迁移") end
+  local m=paths();local staged={}
+  need(capture("uci changes tvguard")=="","请先保存或撤销未提交的 TVGuard 配置")
+  directory(D.."/config",true);directory(remote,true)
+  need(not read(D.."/.portable-pending"),"上次恢复未收尾，请先执行恢复检查")
+  for _,k in ipairs(learn) do staged[k]=t[k] end
+  local count=0;for _ in pairs(staged) do count=count+1 end
+  if mode=="learning" then need(count>0,"没有可恢复的学习数据") end
+  if mode~="learning" then
+    staged["events.log"]=t["events.log"]
+    if t.counters then
+      local a=fields(t.counters,"|")
+      local s=string.format("DATA_ROOT_MODE=persistent\nWATCH_SCOPE=child\nTODAY=%s\nUSED_S=%s\nWATCH_S=%s\nPREV_DATE=%s\nPREV_WATCH_S=%s\n",a[1],a[2],a[2],a[3],a[4])
+      staged.state=s;staged.runtime=s
+    end
+    if secret then for _,k in ipairs({"agent-bridge.key","generation","sessions"}) do staged[k]=t[k] end end
+  end
+  local old=read(D.."/.portable-last");if old then need(safe_snapshot(old),"旧快照标识异常") end
+  local needbytes=65536
+  for _,p in pairs(m) do local v=read(p);if v then needbytes=needbytes+#v end end
+  for _,v in pairs(staged) do needbytes=needbytes+#v end
+  local free=tonumber(capture("df -Pk "..q(D).." | awk 'END {print $4}'"))
+  need(free and free*1024>=needbytes,"目标存储空间不足，无法安全创建快照")
+  local s=snapshot(m);atomic(D.."/.portable-pending",s);cmd("sync");transaction={s,m}
+  disarm()
+  for k,v in pairs(staged) do if k~="generation" then atomic(m[k],v) end end
+  if staged.generation then atomic(m.generation,staged.generation) end
+  if mode~="learning" then
+    for k,v in pairs(t) do if P[k] or (secret and (k=="bark_server" or k=="bark_key" or k=="bark_key2")) then cmd("uci set "..q("tvguard.main."..k.."="..v)) end end
+    if secret and (t.bark_key or t.bark_key2 or t.bark_server) then
+      for _,k in ipairs({"bark_key","bark_key2","bark_server"}) do
+        if not t[k] then cmd("uci set "..q("tvguard.main."..k.."=")) end
+      end
+    end
+    -- Do not send notifications to an imported endpoint without a fresh owner opt-in.
+    cmd("uci set tvguard.main.bark_enabled=0 && uci commit tvguard")
+  end
+  cmd(data.." backup-config");need(capture(fw.." inspect")=="allowed");cmd(audit.." >/dev/null");cmd("sync")
+  atomic(D.."/.portable-last",s);assert(os.remove(D.."/.portable-pending"));cmd("sync");transaction=nil
+  if old and old~=s then ok("rm -rf "..q(old)) end
+end
+local function transfer()
+  directory(run,true);cmd("chmod 700 "..q(run));tmp=capture("mktemp -d "..q(run.."/job.XXXXXX"))
+end
+local function ticket() local id=capture("/usr/libexec/tvguard-random-hex 16");need(hex(id,32));atomic(run.."/ticket",id);return id end
+local function verifyid(id) need(hex(id,32) and read(run.."/ticket")==id,"文件已过期或已被另一操作替换") end
+local function choose(mode,s)
+  need(mode=="learning" or mode=="portable" or mode=="local","未知恢复模式");need(s=="plain" or s=="keys")
+  return s=="keys" and mode~="learning"
+end
+local function summary(t)
+  local n,l,keys=0,0,false
+  for k,v in pairs(t) do if L[k] then n=n+1;if k=="learning-sessions.csv" then local discard;discard,l=v:gsub("\n","") end end;if S[k] then keys=true end end
+  return string.format("来源：%s；学习文件：%d；历史学习会话：%d；含凭据：%s；原绑定 MAC：%s",t.platform,n,l,keys and "是" or "否",t.binding or "无")
+end
+local function main()
+  local op=arg[1];need(op and #arg<=5);root();transfer();lock()
+  local payload=run.."/file"
+  if op=="status" then print(profile.." · 持久存储就绪");return end
+  if op=="recover" then local s=read(D.."/.portable-pending");if s then need(safe_snapshot(s));recover(s,paths(),true) end;return end
+  if op=="undo" then local s=read(D.."/.portable-last");need(safe_snapshot(s),"无可用快照");valid_snapshot(s,paths());atomic(D.."/.portable-pending",s);cmd("sync");recover(s,paths(),false);print("已恢复导入前快照，正式控制保持关闭");return end
+  if op=="export" then
+    local secret=choose(arg[2],arg[3]);local a=pack(collect(arg[2],secret));unpackblob(a)
+    atomic(payload,a);print(ticket().." "..#a);return
+  end
+  if op=="begin" then atomic(payload,"");print(ticket());return end
+  verifyid(arg[2])
+  if op=="clear" then os.remove(payload);os.remove(run.."/ticket");return end
+  if op=="append" then
+    local s=arg[4];need(s and #s>0 and #s<=CHUNK*4/3 and #s%4==0 and s:match("^[%w%+/]+=*$"),"分块无效")
+    local n=tonumber(arg[3]);need(n and n==tonumber(capture("wc -c < "..q(payload))) and n+math.floor(#s/4)*3<=MAX+2,"队列已改变或文件过大")
+    write(tmp.."/chunk",s);cmd("base64 -d "..q(tmp.."/chunk").." >> "..q(payload));return
+  end
+  if op=="part" then
+    local n=tonumber(arg[3]);need(n and n>=0 and n<=MAX and n%CHUNK==0)
+    need(regular(payload));cmd("dd if="..q(payload).." of="..q(tmp.."/chunk").." bs="..CHUNK.." skip="..string.format("%d",n/CHUNK).." count=1 2>/dev/null")
+    print((capture("base64 "..q(tmp.."/chunk")):gsub("%s","")));return
+  end
+  local t,hash=unpackblob(read(payload,MAX))
+  if op=="inspect" then print(hash.." "..summary(t).."；目标绑定："..get("mac").." / "..capture("/usr/libexec/tvguard-device current 2>/dev/null || :"));return end
+  need(op=="apply" and hex(arg[3],64) and arg[3]==hash,"预览已失效")
+  local secret=choose(arg[4],arg[5]);restore(t,arg[4],secret);os.remove(payload);os.remove(run.."/ticket");print("已导入。正式控制和授权已关闭；请核对目标电视绑定与播放计时。")
+end
+local success,err=pcall(main)
+if not success and transaction then
+  local b=pcall(recover,transaction[1],transaction[2],false)
+  if b then ok("rm -rf "..q(transaction[1])) end
+  err=b and "导入未完成，已回滚；正式控制保持关闭" or "回滚未完成，请保留数据快照并执行恢复检查"
+end
+if tmp then ok("rm -rf "..q(tmp)) end
+if locked then pcall(unlock) end
+if not success then io.stderr:write(tostring(err),"\n");os.exit(1) end

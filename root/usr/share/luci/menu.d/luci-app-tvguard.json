@@ -62,5 +62,18 @@
         "luci-app-tvguard"
       ]
     }
+  },
+  "admin/services/tvguard/backup": {
+    "title": "备份与恢复",
+    "order": 25,
+    "action": {
+      "type": "view",
+      "path": "tvguard/backup"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-tvguard"
+      ]
+    }
   }
 }

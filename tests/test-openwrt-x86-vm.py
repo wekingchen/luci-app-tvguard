@@ -239,6 +239,14 @@ def test(vm):
               '[ "$(uci get tvguard.main.enforce)" = 1 ]')
     check_gate(vm, "allowed")
     probe_http()
+    guest(vm, "printf 'sample result\\n' > /etc/tvguard/learning-last.txt; "
+              "T=/usr/libexec/tvguard-portable; set -- $($T export learning plain); "
+              "id=$1; test -n \"$id\"; h=$($T inspect \"$id\" | cut -d' ' -f1); "
+              "printf 'changed\\n' > /etc/tvguard/learning-last.txt; "
+              "$T apply \"$id\" \"$h\" learning plain; grep -qx 'sample result' /etc/tvguard/learning-last.txt; "
+              "test \"$(uci get tvguard.main.allow_enforcement)\" = 0; "
+              "test \"$(/usr/libexec/tvguard-fw inspect)\" = allowed; $T undo; "
+              "grep -qx changed /etc/tvguard/learning-last.txt", timeout=100)
     print("PASS: actual OpenWrt x86 install, IP/MAC binding, address migration, IPv4 WAN isolation, fw4 reload, reboot persistence", flush=True)
 
 def create_server(directory, address):

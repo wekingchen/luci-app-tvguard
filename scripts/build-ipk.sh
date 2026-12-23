@@ -5,8 +5,8 @@
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-VERSION="${1:-0.1.17}"
-RELEASE="${2:-4}"
+VERSION="${1:-0.1.18}"
+RELEASE="${2:-1}"
 OUT="$ROOT/dist"
 PACKAGE="luci-app-tvguard"
 ARCH="x86_64"
@@ -54,7 +54,7 @@ Maintainer: TV Guard contributors
 Section: luci
 Priority: optional
 Installed-Size: $INSTALLED_SIZE
-Depends: luci-base, rpcd, curl, uhttpd, jsonfilter
+Depends: luci-base, rpcd, curl, uhttpd, jsonfilter, lua
 Conflicts: tvguard-agent-bridge
 Replaces: tvguard-agent-bridge
 Provides: tvguard-agent-bridge
