@@ -6,10 +6,9 @@ The serial console remains available even while the simulated TV is blocked.
 No host default route or firewall changes.
 """
 import functools
-import http.server
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 import os
 import pathlib
-import re
 import shlex
 import shutil
 import subprocess
@@ -18,9 +17,9 @@ import tempfile
 import threading
 import time
 import uuid
+from urllib.request import urlopen
 import pexpect
 
-image, package = map(lambda v: pathlib.Path(v).resolve(), sys.argv[1:])
 BR, TAP, NS, PEER, CLIENT = "tvgvmbr", "tvgvmtap", "tvgvmns", "tvgvmpeer", "tv0"
 LAN, HOST, OLD, NEW = "192.168.77.1", "192.168.77.254", "192.168.77.76", "192.168.77.78"
 MAC = "02:12:34:56:78:90"
@@ -44,7 +43,7 @@ def ping(dst, expected=True):
     r = client("ping", "-c", "2", "-W", "2", dst, check=False)
     require((r.returncode == 0) == expected, r.stdout)
 
-def http(expected=True):
+def probe_http(expected=True):
     # QEMU slirp's host alias reaches the CI HTTP server via guest WAN.
     r = client("curl", "--noproxy", "*", "--fail", "--max-time", "5",
                f"http://10.0.2.2:{PORT}/probe.txt", check=False)
@@ -131,11 +130,11 @@ def test(vm):
     ping(LAN)
     guest(vm, f'/usr/libexec/tvguardctl bind br-lan ip {OLD}')
     check_gate(vm, "allowed")
-    http()
+    probe_http()
     ping(LAN)
     guest(vm, f'/usr/libexec/tvguardctl bind br-lan mac {MAC}; '
               f'[ "$(/usr/libexec/tvguard-device current)" = {OLD} ]')
-    http()
+    probe_http()
     client("ip", "addr", "flush", "dev", CLIENT, "scope", "global")
     client("ip", "addr", "add", NEW + "/24", "dev", CLIENT)
     client("ip", "route", "replace", "default", "via", LAN)
@@ -144,19 +143,19 @@ def test(vm):
     # expiration; separate Linux kernel tests exercise stale-neighbor ambiguity.
     guest(vm, f'ip neigh del {OLD} dev br-lan 2>/dev/null || :; '
               f'[ "$(/usr/libexec/tvguard-device current)" = {NEW} ]')
-    http()
+    probe_http()
     guest(vm, 'uci set tvguard.main.allow_enforcement=1; uci commit tvguard; '
               '/usr/libexec/tvguardctl mode locked; /usr/libexec/tvguardctl enforce on')
     check_gate(vm, "blocked")
-    http(False)
+    probe_http(False)
     # Management traffic from a distinct source MAC continues to work.
     require(run("ping", "-I", BR, "-c", "2", "-W", "2", LAN).returncode == 0, "management isolated")
     guest(vm, '/etc/init.d/firewall reload')
     check_gate(vm, "blocked")
-    http(False)
+    probe_http(False)
     guest(vm, '/usr/libexec/tvguardctl mode parent')
     check_gate(vm, "allowed")
-    http()
+    probe_http()
     guest(vm, 'sha256sum /etc/tvguard/agent-bridge.key > /etc/tvg-vm-key.sha; sync')
     vm.sendline("reboot")
     time.sleep(25)
@@ -169,10 +168,36 @@ def test(vm):
               '[ "$(/usr/libexec/tvguard-status status | jsonfilter -e "@.mode")" = parent ]; '
               '[ "$(uci get tvguard.main.enforce)" = 1 ]')
     check_gate(vm, "allowed")
-    http()
+    probe_http()
     print("PASS: actual OpenWrt x86 install, IP/MAC binding, address migration, IPv4 WAN isolation, fw4 reload, reboot persistence", flush=True)
 
+def create_server(directory, address):
+    return ThreadingHTTPServer(address,
+        functools.partial(SimpleHTTPRequestHandler, directory=directory))
+
+def self_test():
+    # Exercise the real host HTTP fixture without QEMU or root networking.
+    # This also catches accidental module/function shadowing and bind failures.
+    with tempfile.TemporaryDirectory() as directory:
+        pathlib.Path(directory, "probe.txt").write_text("tvguard-vm-probe")
+        server = create_server(directory, ("127.0.0.1", 0))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urlopen(f"http://127.0.0.1:{server.server_port}/probe.txt", timeout=5) as response:
+                require(response.read() == b"tvguard-vm-probe", "HTTP fixture integrity")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+    print("PASS: host HTTP fixture self-test", flush=True)
+
 def main():
+    global image, package
+    self_test()
+    if sys.argv[1:] == ["--self-test"]:
+        return
+    image, package = map(lambda v: pathlib.Path(v).resolve(), sys.argv[1:])
     require(os.geteuid() == 0, "disposable CI root required")
     # Refuse pre-existing names so cleanup can't touch unrelated interfaces.
     for dev in (BR, TAP, PEER):
@@ -184,8 +209,7 @@ def main():
         with tempfile.TemporaryDirectory() as directory, open("openwrt-vm-console.log", "w") as log:
             shutil.copy(package, directory)
             pathlib.Path(directory, "probe.txt").write_text("tvguard-vm-probe")
-            server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT),
-                functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory))
+            server = create_server(directory, ("0.0.0.0", PORT))
             threading.Thread(target=server.serve_forever, daemon=True).start()
             vm = boot(log)
             test(vm)
