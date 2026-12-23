@@ -151,6 +151,11 @@ def test(vm):
     guest(vm, 'opkg update', timeout=240)
     guest(vm, f'wget -O /tmp/tvguard.ipk http://{HOST}:{PORT}/{package.name}; '
               'opkg install /tmp/tvguard.ipk', timeout=240)
+    # Capture actual guest nft version and table before strict ownership check.
+    # Do not repair/delete rules in the test: failures must remain visible.
+    print(guest(vm, 'nft --version; nft -s -y list table ip tvguard_x86 || :; '
+                    'nft -j -s list table ip tvguard_x86 || :; '
+                    'sh -x /usr/libexec/tvguard-fw-nft preflight 2>&1 || :'), flush=True)
     guest(vm, 'cat /usr/share/tvguard/build-id; /usr/libexec/tvguard-compat-check; '
               '[ "$(/usr/libexec/tvguard-data status)" = "persistent|/etc/tvguard|mounted" ]; '
               'test -s /etc/tvguard/agent-bridge.key; /etc/init.d/tvguard running')
