@@ -254,7 +254,7 @@ return view.extend({
         // the Bark test callbacks remain owned by the stock form implementation.
         return Promise.resolve(m.render()).then(function(mapNode) {
             return E('div', { 'class': 'tvg-settings-root' }, [
-                E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.17-r4' }),
+                E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.18-r1' }),
                 E('div', { 'class': 'tvg-settings-header' }, [
                     E('div', { 'class': 'tvg-settings-heading', 'role': 'heading', 'aria-level': '1' },
                         'TV Guard · 设置'),

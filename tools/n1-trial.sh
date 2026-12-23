@@ -12,9 +12,9 @@ C=/etc/config/tvguard
 R=/var/run/tvguard.state
 L=/usr/libexec
 A=luci-app-tvguard_0.1.16-27_all.ipk
-N=luci-app-tvguard_0.1.17-4_all.ipk
+N=luci-app-tvguard_0.1.18-1_all.ipk
 old=v0.1.16-r27-ota-etc-link-recovery
-new=v0.1.17-r4-n1-candidate
+new=v0.1.18-r1-n1-candidate
 previous=v0.1.17-r2-n1-candidate
 previous3=v0.1.17-r3-n1-candidate
 die() { echo "TVGuard: $*" >&2; exit 1; }
@@ -116,8 +116,8 @@ action="$1"
 storage
 case "$action" in
     check) health || die '自检失败'; echo "PASS $(build) gate=$gate"; exit 0;;
-    upgrade) source="$(build)"; case "$source" in "$old"|"$previous"|"$previous3") :;; *) die '仅支持从 r27、r2 或 r3 升级';; esac; target="$new";;
-    rollback) [ "$(build)" = "$new" ] || die '仅支持从 N1 r4 回退'; target="$old";;
+    upgrade) source="$(build)"; case "$source" in "$old"|"$previous"|"$previous3"|v0.1.17-r4-n1-candidate) :;; *) die '仅支持从 r27、r2、r3 或 r4 升级';; esac; target="$new";;
+    rollback) [ "$(build)" = "$new" ] || die '仅支持从 v0.1.18-r1 回退'; target="$old";;
     *) die '使用 check / upgrade / rollback';;
 esac
 mkdir /var/run/tvguard-trial.lock || die '已有维护任务'
@@ -126,7 +126,7 @@ trap recover EXIT
 trap 'exit 1' HUP INT TERM
 echo "77642bd8b1dccd4a6b0339cde583389a2f47fa754334ca5753a8bd24dcbc672a  $A" | sha256sum -c -
 if [ "$action" = upgrade ]; then
-    grep -Eq "^[0-9a-f]{64}  luci-app-tvguard_0[.]1[.]17-4_all[.]ipk$" candidate.sha256 || die "校验文件缺失"
+    grep -Eq "^[0-9a-f]{64}  luci-app-tvguard_0[.]1[.]18-1_all[.]ipk$" candidate.sha256 || die "校验文件缺失"
     sha256sum -c candidate.sha256
     health || die '原服务异常，未升级'
     [ "$source" != "$old" ] || [ -z "$(get mac || :)" ] || die '原配置存在未知 MAC 项'

@@ -47,18 +47,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          gh run download "$RUN_ID" -n tvguard-n1-r4 -D dist
-          gh run download "$RUN_ID" -n tvguard-x86-r4 -D dist
-          tar -xOzf dist/TVGuard-N1-r4.tar.gz tvguard-n1-r4/luci-app-tvguard_0.1.17-4_all.ipk > dist/luci-app-tvguard_0.1.17-4_all.ipk
-          tar -xOzf dist/TVGuard-N1-r4.tar.gz tvguard-n1-r4/candidate.sha256 > dist/candidate.sha256
+          gh run download "$RUN_ID" -n tvguard-n1-v018-r1 -D dist
+          gh run download "$RUN_ID" -n tvguard-x86-v018-r1 -D dist
+          tar -xOzf dist/TVGuard-N1-v018-r1.tar.gz tvguard-n1-v018-r1/luci-app-tvguard_0.1.18-1_all.ipk > dist/luci-app-tvguard_0.1.18-1_all.ipk
+          tar -xOzf dist/TVGuard-N1-v018-r1.tar.gz tvguard-n1-v018-r1/candidate.sha256 > dist/candidate.sha256
           (cd dist && sha256sum -c candidate.sha256)
-          python3 scripts/verify-ipk.py dist/luci-app-tvguard_0.1.17-4_all.ipk 0.1.17 4
-          python3 tests/verify-n1-binding.py dist/luci-app-tvguard_0.1.17-4_all.ipk
-          python3 tests/verify-x86-ipk.py dist/luci-app-tvguard_0.1.17-4_x86_64.ipk
+          python3 scripts/verify-ipk.py dist/luci-app-tvguard_0.1.18-1_all.ipk 0.1.18 1
+          python3 tests/verify-n1-binding.py dist/luci-app-tvguard_0.1.18-1_all.ipk
+          python3 tests/verify-x86-ipk.py dist/luci-app-tvguard_0.1.18-1_x86_64.ipk
           # Agent source is unchanged; publish the exact original signed binary.
           gh release download v0.1.16 -p tvguard-agent_0.3.7-release-signed.apk -D dist
           (cd dist; echo '668c5f45d3f4c90cb5e35af20840cb33eaaedd487565dd2ab1ac85300f87cc4a  tvguard-agent_0.3.7-release-signed.apk' | sha256sum -c -)
-          (cd dist; sha256sum luci-app-tvguard_*.ipk TVGuard-N1-r4.tar.gz tvguard-agent_0.3.7-release-signed.apk > SHA256SUMS)
+          (cd dist; sha256sum luci-app-tvguard_*.ipk TVGuard-N1-v018-r1.tar.gz tvguard-agent_0.3.7-release-signed.apk > SHA256SUMS)
       - name: Publish dual-platform prerelease without altering r27
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,10 +66,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(cat RELEASE_VERSION)" = 0.1.17
+          test "$(cat RELEASE_VERSION)" = 0.1.18
           test "$(git rev-parse HEAD)" = "$TESTED_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$TESTED_SHA"
-          TAG=v0.1.17-r4
+          TAG=v0.1.18-r1
           if gh release view "$TAG" >/dev/null 2>&1; then
             # An already published build is immutable; never overwrite assets.
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$TESTED_SHA"
@@ -77,7 +77,7 @@ jobs:
             gh release download "$TAG" -p SHA256SUMS -D "$RUNNER_TEMP/published"
             cmp dist/SHA256SUMS "$RUNNER_TEMP/published/SHA256SUMS"
           else
-            gh release create "$TAG" dist/luci-app-tvguard_0.1.17-4_all.ipk dist/luci-app-tvguard_0.1.17-4_x86_64.ipk dist/TVGuard-N1-r4.tar.gz dist/tvguard-agent_0.3.7-release-signed.apk dist/SHA256SUMS --target "$TESTED_SHA" --prerelease --title 'TVGuard v0.1.17-r4 · N1 / x86_64 候选版' --notes-file docs/DEVICE_BINDING.md
+            gh release create "$TAG" dist/luci-app-tvguard_0.1.18-1_all.ipk dist/luci-app-tvguard_0.1.18-1_x86_64.ipk dist/TVGuard-N1-v018-r1.tar.gz dist/tvguard-agent_0.3.7-release-signed.apk dist/SHA256SUMS --target "$TESTED_SHA" --prerelease --title 'TVGuard v0.1.18-r1 · N1 / x86_64 候选版' --notes-file docs/PORTABLE_BACKUP.md
           fi
       - name: Remove only fully merged temporary device-binding branches
         env:
@@ -85,7 +85,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for branch in feat/device-binding-v017 feat/x86-64-compatibility; do
+          for branch in feat/v018-portable-backup; do
             encoded="${branch//\//%2F}"
             if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$encoded" >/dev/null 2>&1; then
               echo "$branch already absent"

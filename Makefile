@@ -1,8 +1,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-tvguard
-PKG_VERSION:=0.1.17
-PKG_RELEASE:=4
+PKG_VERSION:=0.1.18
+PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=TV Guard contributors
 
@@ -20,7 +20,7 @@ define Package/luci-app-tvguard
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=TV Guard - 家庭电视时间管理
-  DEPENDS:=+luci-base +rpcd +curl +uhttpd +jsonfilter
+  DEPENDS:=+luci-base +rpcd +curl +uhttpd +jsonfilter +lua
   PKGARCH:=$(if $(filter n1,$(TVGUARD_PROFILE)),all,x86_64)
   CONFLICTS:=tvguard-agent-bridge
   PROVIDES:=tvguard-agent-bridge

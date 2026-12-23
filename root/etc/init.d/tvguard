@@ -4,6 +4,11 @@ STOP=10
 USE_PROCD=1
 
 start_service() {
+    local durable
+    durable="$(/usr/libexec/tvguard-data persistent-root)" || return 1
+    if [ -f "$durable/.portable-pending" ]; then
+        /usr/libexec/tvguard-portable recover || return 1
+    fi
     /usr/libexec/tvguard-data prepare || return 1
     /usr/libexec/tvguard-data config-sync >/dev/null 2>&1 ||
         logger -t tvguard "UCI config persistence sync failed; continuing with live config"
