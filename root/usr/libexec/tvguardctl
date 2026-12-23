@@ -1289,6 +1289,12 @@ bind_device() {
     echo "$target"
 }
 
+# Read UCI only after taking the mutation lock. A daemon tick or another
+# command that started before an enforce/mode change must not use cached
+# policy when it finally obtains the lock and writes the live gate.
+case "${1:-}" in
+    bind|tick|mode|bonus|enforce|sync|calibrate|bark-test) lock ;;
+esac
 config
 case "${1:-}" in
     status)
@@ -1321,9 +1327,8 @@ case "${1:-}" in
     learning)
         cat "$DIR/learning-last.txt" 2>/dev/null || echo "暂无学习分析"
         exit 0 ;;
-    bind) lock; load_state; NOW="$(date +%s)"; shift; bind_device "$@"; exit 0 ;;
+    bind) load_state; NOW="$(date +%s)"; shift; bind_device "$@"; exit 0 ;;
     tick|mode|bonus|enforce|sync|calibrate|bark-test)
-        lock
         load_state
         NOW="$(date +%s)"
         rollover

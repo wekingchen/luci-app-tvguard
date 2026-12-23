@@ -189,6 +189,44 @@ sh "$CTL" enforce off
 [ "$(cat "$TMP/gate")" = 0 ]
 assert_json 'assert s["enforce"] == 0 and s["mode"] == "locked" and s["would_block"] == 1 and s["blocked"] == 0'
 
+# Deterministically reproduce a waiter that starts before an enforcement
+# transition. Model the concurrent owner's commit while it holds the same
+# controller lock. The waiter must not apply stale enforcement in either direction.
+cat > "$TMP/bin/sleep" <<'SH'
+#!/bin/sh
+: > "$TVG_LOCK_WAIT"
+exec /bin/sleep "$@"
+SH
+chmod +x "$TMP/bin/sleep"
+export TVG_LOCK_WAIT="$TMP/waiting"
+for setting in 1 0; do
+    previous=$((1-setting))
+    echo "$previous" > "$TMP/uci.enforce"
+    echo "$previous" > "$TMP/gate"
+    rm -f "$TVG_LOCK_WAIT"
+    mkdir "$TMP/run/lock"
+    echo "$$" > "$TMP/run/lock/pid"
+    sh "$CTL" mode locked > "$TMP/waiter.log" 2>&1 &
+    waiter=$!
+    i=0
+    until [ -f "$TVG_LOCK_WAIT" ]; do
+        i=$((i+1))
+        [ "$i" -lt 40 ] || { kill "$waiter" 2>/dev/null || :; echo "FAIL: waiter did not reach lock" >&2; exit 1; }
+        /bin/sleep 0.05
+    done
+    echo "$setting" > "$TMP/uci.enforce"
+    echo "$setting" > "$TMP/gate"
+    rm "$TMP/run/lock/pid"
+    rmdir "$TMP/run/lock"
+    wait "$waiter" || { cat "$TMP/waiter.log"; exit 1; }
+    [ "$(cat "$TMP/gate")" = "$setting" ] || {
+        echo "FAIL: waiting mutation applied stale enforcement after acquiring lock" >&2
+        exit 1
+    }
+done
+rm "$TMP/bin/sleep"
+echo "PASS: concurrent enable/disable cannot be overwritten by a waiting controller"
+
 # Missing persistent state while formal control is configured must recover to a
 # locked state before persistence. Firewall policy unit tests separately prove
 # that locked state maps to DROP during a real fw sync.

@@ -205,8 +205,12 @@ def test(vm):
     probe_http()
     guest(vm, 'uci set tvguard.main.allow_enforcement=1; uci commit tvguard; '
               '/usr/libexec/tvguardctl mode locked; /usr/libexec/tvguardctl enforce on')
+    # Span more than a complete 10-second daemon tick interval. A single
+    # instantaneous gate read is insufficient to prove enforcement persists.
+    for _ in range(3):
+        check_gate(vm, "blocked")
+        probe_http(False)
     check_gate(vm, "blocked")
-    probe_http(False)
     # Management traffic from a distinct source MAC continues to work.
     require(run("ping", "-I", BR, "-c", "2", "-W", "2", LAN).returncode == 0, "management isolated")
     guest(vm, '/etc/init.d/firewall reload')
