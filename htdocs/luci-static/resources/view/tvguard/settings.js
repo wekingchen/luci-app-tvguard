@@ -162,7 +162,8 @@ return view.extend({
         var savedMac = uci.get('tvguard','main','mac') || '';
         var savedIP = uci.get('tvguard','main','ip') || '';
         var savedDev = uci.get('tvguard','main','interface') || '';
-        var rows = String(info.stdout || '').trim().split('\n').map(function(line){return line.split(' ');});
+        function parseRows(data){return String(data.stdout || '').trim().split('\n').map(function(line){return line.split(' ');});}
+        var rows = parseRows(info);
         var lan = (rows.find(function(r){return r[0]==='lan';}) || [])[1];
         var last = rows.find(function(r){return r[0]==='last';});
         var devices = rows.filter(function(r){return r[0]==='dev';}).map(function(r){return r[1];});
@@ -171,11 +172,19 @@ return view.extend({
         field.cfgvalue = function(){return (savedMac || savedIP || '未绑定') + ' · ' + savedDev;};
         field.renderWidget = function() {
             function opt(v,t){return E('option',{value:v},t);}
-            function row(t,el){return E('div',{'class':'cbi-value',style:'padding:6px 0'},[
-                E('label',{style:'display:block;margin-bottom:4px'},t),el]);}
-            var dev = E('select',{'class':'cbi-input-select'},devices.map(function(d){
-                return opt(d,d===lan ? d+'（系统 LAN）' : d);
-            }));
+            function row(t,el){return E('label',{'class':'tvg-binding-row'},[
+                E('span',{},t),el]);}
+            var dev = E('select',{'class':'cbi-input-select'});
+            function interfaces(selected){
+                var extra = [], primary = [];
+                devices.forEach(function(d){
+                    (d===lan || d===savedDev || !/^(docker|br-[0-9a-f]{12}$|zt|veth|virbr|tun|wg)/.test(d) ? primary : extra)
+                        .push(opt(d,d===lan ? d+'（系统 LAN）' : d));
+                });
+                dev.replaceChildren.apply(dev, primary.concat(extra.length ? [E('optgroup',{label:'其他 / 虚拟接口'},extra)] : []));
+                dev.value = devices.indexOf(selected)>=0 ? selected : (lan || '');
+            }
+            interfaces(savedDev);
             dev.value = devices.indexOf(savedDev)>=0 ? savedDev : (lan || '');
             var mode = E('select',{'class':'cbi-input-select'},[opt('mac','MAC 地址 · 跟随 IP 变化'),opt('ip','固定 IPv4')]);
             mode.value = savedMac ? 'mac':'ip';
@@ -183,7 +192,12 @@ return view.extend({
             var value = E('input',{type:'text','class':'cbi-input-text',autocomplete:'off'});
             var warning = E('p',{'class':'cbi-value-description'});
             var result = E('p',{'role':'status'});
-            function refresh(){
+            var addressLabel = E('span',{});
+            var seen = E('p',{'class':'tvg-binding-note'});
+            function refresh(preserve){
+                var entered = value.value;
+                last = rows.find(function(r){return r[0]==='last';});
+                seen.textContent=last ? '最近确认的地址：'+last[1]+'（地址变化记录：'+new Date(Number(last[2])*1000).toLocaleString()+'）' : '暂无已确认的设备地址';
                 picker.replaceChildren(opt('','手动填写或选择设备'));
                 hosts.forEach(function(r,i){
                     if(r[1]===dev.value) picker.appendChild(opt(String(i),r[2]+' · '+r[3]+(r[4]==='STALE'?'（缓存）':'')));
@@ -193,39 +207,54 @@ return view.extend({
                     hosts.push(['host',lan,r[1],r[2],'STALE']);
                     picker.appendChild(opt(String(hosts.length-1),r[1]+' · '+r[2]+'（DHCP 租约）'));
                 });
+                addressLabel.textContent=mode.value==='mac'?'电视 MAC 地址':'电视 IPv4 地址';
                 value.placeholder = mode.value==='mac'?'AA:BB:CC:DD:EE:FF':'电视 IPv4';
-                value.value = dev.value===savedDev ? (mode.value==='mac'?savedMac:savedIP) : '';
+                value.value = preserve===true ? entered : dev.value===savedDev ? (mode.value==='mac'?savedMac:savedIP) : '';
                 warning.textContent = rows.some(function(r){return r[0]==='ipv6' && r[1]===dev.value;}) ?
-                    '检测到 IPv6 地址，当前规则仅覆盖 IPv4，电视可能通过 IPv6 联网。':'当前仅管理 IPv4。';
+                    '此接口具有 IPv6 地址；当前仅控制 IPv4，不能确认电视是否使用 IPv6。':'当前仅管理 IPv4。';
                 result.textContent='';
             }
-            dev.onchange=mode.onchange=refresh;
+            dev.onchange=mode.onchange=function(){refresh(false);};
             picker.onchange=function(){if(picker.value!=='') value.value=hosts[Number(picker.value)][mode.value==='mac'?3:2];};
-            refresh();
+            refresh(false);
+            function refreshList(){
+                return fs.exec('/usr/libexec/tvguard-status',['list']).then(function(r){
+                    if(r.code) throw new Error(r.stderr || '设备发现失败');
+                    rows=parseRows(r);
+                    lan=(rows.find(function(row){return row[0]==='lan';}) || [])[1];
+                    devices=rows.filter(function(row){return row[0]==='dev';}).map(function(row){return row[1];});
+                    hosts=rows.filter(function(row){return row[0]==='host';});
+                    interfaces(dev.value);
+                    refresh(true);
+                }).catch(function(err){result.textContent=String(err.message||err);});
+            }
             function action(apply){
                 var args=[dev.value,mode.value,value.value.trim().toLowerCase().replace(/-/g,':')];
                 if(apply && !window.confirm('立即切换受管设备？请确认地址属于电视，并先保存其他设置。'))return;
-                result.textContent='正在校验…';
+                result.textContent=apply?'正在保存绑定…':'正在检测设备…';
                 return fs.exec(apply ? '/usr/libexec/tvguardctl' : '/usr/libexec/tvguard-status',[apply?'bind':'check'].concat(args)).then(function(r){
                     if(r.code)throw new Error(r.stderr || '校验失败，请检查地址和接口');
                     result.textContent=(apply?'绑定成功 · ':'地址校验通过 · ')+r.stdout.trim();
                     if(apply)window.location.reload();
                 }).catch(function(err){result.textContent=String(err.message||err);});
             }
-            return E('div',{},[
-                E('strong',{},field.cfgvalue()),
-                E('p',{},last ? '最近识别 '+last[1]+' · '+new Date(Number(last[2])*1000).toLocaleString()+(last[3]?' · 原地址 '+last[3]:''):'暂无识别记录'),
-                row('电视接入接口',dev),row('识别方式',mode),row('邻居设备',picker),row('绑定地址',value),
-                warning,E('p',{},'请唤醒电视。更换绑定前需关闭正式控制及授权。绑定单独生效。'),
-                E('button',{type:'button','class':'btn cbi-button',click:function(){return action(false);}},'校验地址'),
-                E('button',{type:'button','class':'btn cbi-button cbi-button-apply',style:'margin-left:8px',click:function(){return action(true);}},'应用绑定'),result
+            return E('div',{'class':'tvg-binding'},[
+                E('strong',{},field.cfgvalue()),seen,
+                row('网络接口',dev),row('绑定方式',mode),row('从局域网选择设备',picker),
+                E('button',{type:'button','class':'btn cbi-button',click:refreshList},'刷新设备列表'),
+                E('label',{'class':'tvg-binding-row'},[addressLabel,value]),
+                warning,E('p',{'class':'tvg-binding-note'},'请唤醒电视。更换绑定前需关闭正式控制及授权。绑定单独生效。'),
+                E('div',{'class':'tvg-binding-actions'},[
+                    E('button',{type:'button','class':'btn cbi-button',click:function(){return action(false);}},'检测设备'),
+                    E('button',{type:'button','class':'btn cbi-button cbi-button-apply',click:function(){return action(true);}},'保存绑定')
+                ]),result
             ]);
         };
         // Only wrap the rendered LuCI form. Map, UCI validators, save/apply and
         // the Bark test callbacks remain owned by the stock form implementation.
         return Promise.resolve(m.render()).then(function(mapNode) {
             return E('div', { 'class': 'tvg-settings-root' }, [
-                E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.17-r1' }),
+                E('link', { 'rel': 'stylesheet', 'href': STYLE + '?v=0.1.17-r3' }),
                 E('div', { 'class': 'tvg-settings-header' }, [
                     E('div', { 'class': 'tvg-settings-heading', 'role': 'heading', 'aria-level': '1' },
                         'TV Guard · 设置'),

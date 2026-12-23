@@ -196,3 +196,14 @@
 @media (prefers-reduced-motion: reduce) {
     .tvg-console .tvg-btn { transition: none; }
 }
+
+/* Device binding is a self-contained form, not a nested LuCI cbi-value. */
+.tvg-settings-root .tvg-binding { display:grid; gap:10px; width:100%; max-width:100%; min-width:0; }
+.tvg-settings-root .tvg-binding-row { display:grid; gap:5px; margin:0; min-width:0; }
+.tvg-settings-root .tvg-binding-row > span { font-weight:600; }
+.tvg-settings-root .tvg-binding-row select,
+.tvg-settings-root .tvg-binding-row input { width:100%; max-width:100%; min-width:0; }
+.tvg-settings-root .tvg-binding-note { margin:0; line-height:1.5; overflow-wrap:anywhere; }
+.tvg-settings-root .tvg-binding p { margin:0; line-height:1.5; }
+.tvg-settings-root .tvg-binding-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.tvg-settings-root .tvg-binding > button { justify-self:start; }

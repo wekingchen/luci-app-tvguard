@@ -47,4 +47,14 @@ for v in 10.0.0.254 10.0.0.1 10.0.0.257 10.0.0.00 8.8.8.8; do expect_fail check 
 : > "$T/mac"
 "$T/device" authorize 192.168.101.76
 expect_fail authorize 10.0.0.4
+# Fixed IP mode must not fabricate a confirmation for an absent or stale device.
+rm -f "$T/history"
+expect_fail refresh
+[ ! -e "$T/history" ]
+echo "192.168.101.76 lladdr $mac STALE" > "$T/neigh"
+expect_fail refresh
+[ ! -e "$T/history" ]
+echo "192.168.101.76 lladdr $mac REACHABLE" > "$T/neigh"
+"$T/device" refresh
+grep '^last 192.168.101.76 ' "$T/history"
 echo "PASS: MAC discovery, address reuse, migration, invalid targets and IP fallback"
