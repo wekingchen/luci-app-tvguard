@@ -215,11 +215,16 @@ def test(vm):
     guest(vm, '/usr/libexec/tvguardctl mode parent')
     check_gate(vm, "allowed")
     probe_http()
-    guest(vm, 'sha256sum /etc/tvguard/agent-bridge.key > /etc/tvg-vm-key.sha; sync')
+    guest(vm, 'sha256sum /etc/tvguard/agent-bridge.key > /etc/tvg-vm-key.sha; '
+              'cat /proc/sys/kernel/random/boot_id > /etc/tvg-vm-boot-id; sync')
     vm.sendline("reboot")
-    time.sleep(25)
+    # The old shell prompt may remain buffered after the command marker.
+    # Wait for the new kernel and its new serial login before sending commands.
+    vm.expect(r"Linux version [0-9]", timeout=180)
+    vm.expect(r"Please press Enter to activate this console", timeout=180)
     prompt(vm)
     wait_guest_ready(vm)
+    guest(vm, '[ "$(cat /proc/sys/kernel/random/boot_id)" != "$(cat /etc/tvg-vm-boot-id)" ]')
     wait_lan()
     wait_current(vm, NEW)
     guest(vm, f'[ "$(uci get tvguard.main.mac)" = {MAC} ]; '
