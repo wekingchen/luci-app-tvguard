@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Real OpenWrt guest; run ONLY on a disposable CI VM as root.
+
+Two virtual NICs: isolated LAN (tap/bridge/netns) and QEMU user-mode WAN.
+The serial console remains available even while the simulated TV is blocked.
+No host default route or firewall changes.
+"""
+import functools
+import http.server
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+import pexpect
+
+image, package = map(lambda v: pathlib.Path(v).resolve(), sys.argv[1:])
+BR, TAP, NS, PEER, CLIENT = "tvgvmbr", "tvgvmtap", "tvgvmns", "tvgvmpeer", "tv0"
+LAN, HOST, OLD, NEW = "192.168.77.1", "192.168.77.254", "192.168.77.76", "192.168.77.78"
+MAC = "02:12:34:56:78:90"
+PORT = 18880
+
+def run(*args, check=True, timeout=20):
+    return subprocess.run(args, check=check, timeout=timeout, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+def ip(*args):
+    return run("ip", *args)
+
+def client(*args, check=True, timeout=20):
+    return run("ip", "netns", "exec", NS, *args, check=check, timeout=timeout)
+
+def require(condition, detail):
+    if not condition:
+        raise AssertionError(detail)
+
+def ping(dst, expected=True):
+    r = client("ping", "-c", "2", "-W", "2", dst, check=False)
+    require((r.returncode == 0) == expected, r.stdout)
+
+def http(expected=True):
+    # QEMU slirp's host alias reaches the CI HTTP server via guest WAN.
+    r = client("curl", "--noproxy", "*", "--fail", "--max-time", "5",
+               f"http://10.0.2.2:{PORT}/probe.txt", check=False)
+    require((r.returncode == 0) == expected, r.stdout)
+    if expected:
+        require(r.stdout.strip() == "tvguard-vm-probe", r.stdout)
+
+def configure_network():
+    ip("link", "add", BR, "type", "bridge")
+    ip("addr", "add", HOST + "/24", "dev", BR)
+    ip("link", "set", BR, "up")
+    ip("tuntap", "add", "dev", TAP, "mode", "tap")
+    ip("link", "set", TAP, "master", BR)
+    ip("link", "set", TAP, "up")
+    ip("netns", "add", NS)
+    ip("link", "add", PEER, "type", "veth", "peer", "name", CLIENT)
+    ip("link", "set", PEER, "master", BR)
+    ip("link", "set", PEER, "up")
+    ip("link", "set", CLIENT, "netns", NS)
+    client("ip", "link", "set", "lo", "up")
+    client("ip", "link", "set", CLIENT, "address", MAC)
+    client("ip", "addr", "add", OLD + "/24", "dev", CLIENT)
+    client("ip", "link", "set", CLIENT, "up")
+    client("ip", "route", "add", "default", "via", LAN)
+
+def prompt(vm, timeout=180):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        vm.sendline("")
+        try:
+            vm.expect([r"root@[^\r\n]+:[^\r\n]*#\s*", r"Please press Enter to activate this console"], timeout=8)
+            if vm.match.group(0).startswith("root@"):
+                return
+        except pexpect.TIMEOUT:
+            pass
+    raise RuntimeError("OpenWrt serial shell unavailable")
+
+def guest(vm, cmd, timeout=90):
+    token = "TVG_" + uuid.uuid4().hex
+    print("guest:", cmd, flush=True)
+    vm.sendline("sh -c " + shlex.quote("set -e; " + cmd)
+                + "; printf '\\n" + token + ":%s\\n' $?")
+    vm.expect(r"\r?\n" + token + r":([0-9]+)\r?\n", timeout=timeout)
+    output = vm.before
+    require(vm.match.group(1) == "0", output)
+    return output
+
+def check_gate(vm, state):
+    guest(vm, f'[ "$(/usr/libexec/tvguard-fw inspect)" = {state} ]; '
+              '[ "$(/usr/libexec/tvguard-isolation-audit)" = ok ]')
+
+def boot(log):
+    args = ["-machine", "pc", "-accel", "tcg", "-m", "512", "-smp", "2",
+            "-drive", f"file={image},format=raw,if=ide",
+            "-netdev", f"tap,id=lan,ifname={TAP},script=no,downscript=no",
+            "-device", "e1000,netdev=lan,mac=02:11:22:33:44:01",
+            "-netdev", "user,id=wan", "-device", "e1000,netdev=wan,mac=02:11:22:33:44:02",
+            "-display", "none", "-serial", "stdio", "-monitor", "none"]
+    vm = pexpect.spawn("qemu-system-x86_64", args, encoding="utf-8", codec_errors="replace", timeout=90)
+    vm.logfile_read = log
+    return vm
+
+def test(vm):
+    prompt(vm)
+    guest(vm, 'test "$(uname -m)" = x86_64; test -x /sbin/fw4; '
+              'cat /etc/openwrt_release; '
+              f'uci set network.lan.ipaddr={LAN}; uci commit network; /etc/init.d/network restart')
+    time.sleep(8)
+    ping(LAN)
+    for i in range(12):
+        try:
+            guest(vm, 'ubus call network.interface.wan status | jsonfilter -e "@.up" | grep -qx true')
+            break
+        except AssertionError:
+            if i == 11:
+                raise
+            time.sleep(5)
+    guest(vm, 'opkg update', timeout=240)
+    guest(vm, f'wget -O /tmp/tvguard.ipk http://{HOST}:{PORT}/{package.name}; '
+              'opkg install /tmp/tvguard.ipk', timeout=240)
+    guest(vm, 'cat /usr/share/tvguard/build-id; /usr/libexec/tvguard-compat-check; '
+              '[ "$(/usr/libexec/tvguard-data status)" = "persistent|/etc/tvguard|mounted" ]; '
+              'test -s /etc/tvguard/agent-bridge.key; /etc/init.d/tvguard running')
+    ping(LAN)
+    guest(vm, f'/usr/libexec/tvguardctl bind br-lan ip {OLD}')
+    check_gate(vm, "allowed")
+    http()
+    ping(LAN)
+    guest(vm, f'/usr/libexec/tvguardctl bind br-lan mac {MAC}; '
+              f'[ "$(/usr/libexec/tvguard-device current)" = {OLD} ]')
+    http()
+    client("ip", "addr", "flush", "dev", CLIENT, "scope", "global")
+    client("ip", "addr", "add", NEW + "/24", "dev", CLIENT)
+    client("ip", "route", "replace", "default", "via", LAN)
+    ping(LAN)
+    # Remove only the simulated guest's old neighbor entry, matching normal
+    # expiration; separate Linux kernel tests exercise stale-neighbor ambiguity.
+    guest(vm, f'ip neigh del {OLD} dev br-lan 2>/dev/null || :; '
+              f'[ "$(/usr/libexec/tvguard-device current)" = {NEW} ]')
+    http()
+    guest(vm, 'uci set tvguard.main.allow_enforcement=1; uci commit tvguard; '
+              '/usr/libexec/tvguardctl mode locked; /usr/libexec/tvguardctl enforce on')
+    check_gate(vm, "blocked")
+    http(False)
+    # Management traffic from a distinct source MAC continues to work.
+    require(run("ping", "-I", BR, "-c", "2", "-W", "2", LAN).returncode == 0, "management isolated")
+    guest(vm, '/etc/init.d/firewall reload')
+    check_gate(vm, "blocked")
+    http(False)
+    guest(vm, '/usr/libexec/tvguardctl mode parent')
+    check_gate(vm, "allowed")
+    http()
+    guest(vm, 'sha256sum /etc/tvguard/agent-bridge.key > /etc/tvg-vm-key.sha; sync')
+    vm.sendline("reboot")
+    time.sleep(25)
+    prompt(vm)
+    ping(LAN)
+    guest(vm, f'[ "$(uci get tvguard.main.mac)" = {MAC} ]; '
+              f'[ "$(/usr/libexec/tvguard-device current)" = {NEW} ]; '
+              'sha256sum -c /etc/tvg-vm-key.sha; /etc/init.d/tvguard running; '
+              '[ "$(/usr/libexec/tvguard-data status)" = "persistent|/etc/tvguard|mounted" ]; '
+              '[ "$(/usr/libexec/tvguard-status status | jsonfilter -e "@.mode")" = parent ]; '
+              '[ "$(uci get tvguard.main.enforce)" = 1 ]')
+    check_gate(vm, "allowed")
+    http()
+    print("PASS: actual OpenWrt x86 install, IP/MAC binding, address migration, IPv4 WAN isolation, fw4 reload, reboot persistence", flush=True)
+
+def main():
+    require(os.geteuid() == 0, "disposable CI root required")
+    # Refuse pre-existing names so cleanup can't touch unrelated interfaces.
+    for dev in (BR, TAP, PEER):
+        require(run("ip", "link", "show", dev, check=False).returncode != 0, f"{dev} already exists")
+    require(NS not in run("ip", "netns", "list").stdout.split(), f"{NS} already exists")
+    vm = server = None
+    try:
+        configure_network()
+        with tempfile.TemporaryDirectory() as directory, open("openwrt-vm-console.log", "w") as log:
+            shutil.copy(package, directory)
+            pathlib.Path(directory, "probe.txt").write_text("tvguard-vm-probe")
+            server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT),
+                functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory))
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            vm = boot(log)
+            test(vm)
+    finally:
+        if vm is not None:
+            vm.close(force=True)
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+        for args in (("netns", "del", NS), ("link", "del", PEER), ("link", "del", TAP), ("link", "del", BR)):
+            run("ip", *args, check=False)
+
+if __name__ == "__main__":
+    main()
