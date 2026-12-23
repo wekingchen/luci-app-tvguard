@@ -6,6 +6,7 @@ The serial console remains available even while the simulated TV is blocked.
 No host default route or firewall changes.
 """
 import functools
+import hashlib
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 import os
 import pathlib
@@ -109,6 +110,12 @@ def wait_guest_ready(vm, timeout=180):
                       'ubus call network.interface.wan status >/dev/null', timeout=20)
             print("PASS: OpenWrt network configuration ready", flush=True)
             return
+        except pexpect.TIMEOUT:
+            # The boot console may consume the very first line while netifd
+            # and the login shell come up. Retry ONLY this read-only probe,
+            # with a fresh unique completion marker and the existing deadline.
+            print("Serial readiness receipt missing; retrying read-only probe", flush=True)
+            vm.sendline("")
         except AssertionError:
             time.sleep(3)
     raise RuntimeError("OpenWrt first-boot network defaults not ready")
@@ -159,6 +166,39 @@ def boot(log):
     vm = pexpect.spawn("qemu-system-x86_64", args, encoding="utf-8", codec_errors="replace", timeout=90)
     vm.logfile_read = log
     return vm
+
+# Serve longer checks with the same isolated fixture as the package. The boot
+# console's line editor can truncate a pasted long command before its closing quote.
+MIGRATION_FIXTURE = r"""#!/bin/sh
+set -eu
+umask 077
+T=/usr/libexec/tvguard-portable
+printf 'sample result\n' > /etc/tvguard/learning-last.txt
+receipt=$($T export learning plain)
+id=${receipt%% *}
+test -n "$id"
+summary=$($T inspect "$id")
+h=${summary%% *}
+printf 'changed\n' > /etc/tvguard/learning-last.txt
+$T apply "$id" "$h" learning plain
+grep -qx 'sample result' /etc/tvguard/learning-last.txt
+test "$(uci get tvguard.main.allow_enforcement)" = 0
+test "$(/usr/libexec/tvguard-fw inspect)" = allowed
+$T undo
+grep -qx changed /etc/tvguard/learning-last.txt
+echo "PASS: OpenWrt migration, disarm and undo"
+b=/tmp/tvg-sysupgrade-backup.tar.gz
+trap 'rm -f "$b" /tmp/tvg-sysupgrade.list' EXIT
+sysupgrade -b "$b"
+tar -tzf "$b" > /tmp/tvg-sysupgrade.list
+entry=$(grep -Ex '(\./)?etc/tvguard/learning-last[.]txt' /tmp/tvg-sysupgrade.list)
+tar -xzOf "$b" "$entry" | grep -qx changed
+cfg=$(grep -Ex '(\./)?etc/config/tvguard' /tmp/tvg-sysupgrade.list)
+actual=$(tar -xzOf "$b" "$cfg" | sha256sum | cut -d' ' -f1)
+expected=$(sha256sum /etc/config/tvguard | cut -d' ' -f1)
+test "$actual" = "$expected"
+echo "PASS: OpenWrt sysupgrade -b preserves learning file and config bytes (no flash)"
+"""
 
 def test(vm):
     prompt(vm)
@@ -239,14 +279,10 @@ def test(vm):
               '[ "$(uci get tvguard.main.enforce)" = 1 ]')
     check_gate(vm, "allowed")
     probe_http()
-    guest(vm, "printf 'sample result\\n' > /etc/tvguard/learning-last.txt; "
-              "T=/usr/libexec/tvguard-portable; set -- $($T export learning plain); "
-              "id=$1; test -n \"$id\"; h=$($T inspect \"$id\" | cut -d' ' -f1); "
-              "printf 'changed\\n' > /etc/tvguard/learning-last.txt; "
-              "$T apply \"$id\" \"$h\" learning plain; grep -qx 'sample result' /etc/tvguard/learning-last.txt; "
-              "test \"$(uci get tvguard.main.allow_enforcement)\" = 0; "
-              "test \"$(/usr/libexec/tvguard-fw inspect)\" = allowed; $T undo; "
-              "grep -qx changed /etc/tvguard/learning-last.txt", timeout=100)
+    guest(vm, f"wget -q -O /tmp/tvg-migration.sh http://{HOST}:{PORT}/migration.sh")
+    digest = hashlib.sha256(MIGRATION_FIXTURE.encode()).hexdigest()
+    guest(vm, f'echo "{digest}  /tmp/tvg-migration.sh" | sha256sum -c -')
+    print(guest(vm, "sh /tmp/tvg-migration.sh", timeout=200), flush=True)
     print("PASS: actual OpenWrt x86 install, IP/MAC binding, address migration, IPv4 WAN isolation, fw4 reload, reboot persistence", flush=True)
 
 def create_server(directory, address):
@@ -302,6 +338,7 @@ def main():
         configure_network()
         with tempfile.TemporaryDirectory() as directory, open("openwrt-vm-console.log", "w") as log:
             shutil.copy(package, directory)
+            pathlib.Path(directory, "migration.sh").write_bytes(MIGRATION_FIXTURE.encode())
             pathlib.Path(directory, "probe.txt").write_text("tvguard-vm-probe")
             server = create_server(directory, ("0.0.0.0", PORT))
             threading.Thread(target=server.serve_forever, daemon=True).start()

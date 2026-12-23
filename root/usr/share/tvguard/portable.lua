@@ -211,6 +211,7 @@ local function safe_snapshot(s)
   return s and s:sub(1,#D+1)==D.."/" and s:sub(#D+2):match("^%.portable%-snap%.%w%w%w%w%w%w$") and not islink(s)
 end
 local function restore(t,mode,secret)
+  need(mode=="learning" or t.binding~=nil,"此备份只含学习记录，请选择对应模式")
   if mode=="local" then need(t.origin==identity(false) and t.platform==profile,"不是本机备份，请选跨设备迁移") end
   local m=paths();local staged={}
   need(capture("uci changes tvguard")=="","请先保存或撤销未提交的 TVGuard 配置")

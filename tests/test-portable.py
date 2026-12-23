@@ -75,7 +75,14 @@ def main():
         dst.go("recover")
         assert old.read_text()=="before\n" and not (dst.data/".portable-pending").exists()
         # Explicit authorization on both sides; a plain import preserves the target's key.
-        b=src.download("portable","keys");assert b"secret123456" in b
+        rr=(src.data/"remote") if src is x else (src.data.parent/"tvguard-remote")
+        rr.mkdir(exist_ok=True); (rr/"revoked").mkdir(exist_ok=True)
+        gen="c"*64
+        (rr/"generation").write_text(gen+"\n")
+        (rr/"revoked"/("2"*64)).write_text("revoked\n")
+        (rr/"sessions").write_text("1"*64+"|0|"+gen+"|42|Browser\n"+"2"*64+"|0|"+gen+"|42|Browser\n"+"3"*64+"|1|"+gen+"|42|Browser\n")
+        b=src.download("portable","keys")
+        assert b"secret123456" in b and b"1"*64 in b and b"2"*64 not in b and b"3"*64 not in b
         (dst.data/"agent-bridge.key").write_text("b"*32+"\n")
         t=dst.upload(b);h=dst.go("inspect",t).split()[0];dst.go("apply",t,h,"learning","plain")
         assert (dst.data/"agent-bridge.key").read_text().strip()=="b"*32
