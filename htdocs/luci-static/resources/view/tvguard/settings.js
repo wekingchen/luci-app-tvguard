@@ -206,7 +206,7 @@ return view.extend({
                 var args=[dev.value,mode.value,value.value.trim().toLowerCase().replace(/-/g,':')];
                 if(apply && !window.confirm('立即切换受管设备？请确认地址属于电视，并先保存其他设置。'))return;
                 result.textContent='正在校验…';
-                return fs.exec('/usr/libexec/tvguard-'+(apply?'ctl':'status'),[apply?'bind':'check'].concat(args)).then(function(r){
+                return fs.exec(apply ? '/usr/libexec/tvguardctl' : '/usr/libexec/tvguard-status',[apply?'bind':'check'].concat(args)).then(function(r){
                     if(r.code)throw new Error(r.stderr || '校验失败，请检查地址和接口');
                     result.textContent=(apply?'绑定成功 · ':'地址校验通过 · ')+r.stdout.trim();
                     if(apply)window.location.reload();

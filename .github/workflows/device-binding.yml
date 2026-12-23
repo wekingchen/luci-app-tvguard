@@ -23,6 +23,7 @@ jobs:
           find root/usr/libexec bridge/root/usr/libexec root/etc/init.d bridge/root/etc/init.d -type f | while read -r f; do dash -n "$f"; done
           for f in ipkg/preinst ipkg/postinst ipkg/prerm root/usr/share/tvguard-remote/www/cgi-bin/tvg; do dash -n "$f"; done
           for f in htdocs/luci-static/resources/view/tvguard/*.js; do node -e 'new Function(require("fs").readFileSync(process.argv[1],"utf8"))' "$f"; done
+      - run: node tests/test-device-binding-rpc.js
       - name: Durable x86 root and overlay regression
         run: python3 tests/test-x86-storage.py
       - run: sh tests/test-device.sh
