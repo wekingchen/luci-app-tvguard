@@ -17,7 +17,13 @@ with tempfile.TemporaryDirectory(prefix="tvg-pair-") as path:
     key.write_text(token + "\n")
     runtime = d / "runtime"
     fake_uci = d / "uci"
-    fake_uci.write_text('#!/bin/sh\nprintf "192.168.101.76\\n"\n')
+    fake_uci.write_text("""#!/bin/sh
+case "$*" in
+    *tvguard.main.interface) echo br-lan;;
+    *tvguard.main.ip) echo 192.168.101.76;;
+    *) exit 1;;
+esac
+""")
     fake_uci.chmod(0o755)
 
     admin = d / "pair"
@@ -25,11 +31,14 @@ with tempfile.TemporaryDirectory(prefix="tvg-pair-") as path:
         "/var/run/tvguard-agent-bridge", str(runtime)).replace(
         "/etc/tvguard/agent-bridge.key", str(key)))
     admin.chmod(0o755)
+    auth=d/'device'
+    auth.write_text((root.parent/'root/usr/libexec/tvguard-device').read_text().replace('uci -q get',str(fake_uci)+' -q get'))
+    auth.chmod(0o755)
     cgi = d / "cgi"
     cgi.write_text(cgi_src.replace(
         "/var/run/tvguard-agent-bridge", str(runtime)).replace(
         "/etc/tvguard/agent-bridge.key", str(key)).replace(
-        "uci -q get tvguard.main.ip", str(fake_uci) + " -q get tvguard.main.ip"))
+        "/usr/libexec/tvguard-device", str(auth)))
     cgi.chmod(0o755)
 
     def arm(*args):

@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-tvguard
 PKG_VERSION:=0.1.17
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=TV Guard contributors
 
@@ -10,27 +10,32 @@ PKG_MAINTAINER:=TV Guard contributors
 # and can override the lifecycle hooks necessary for the integrated Bridge.
 include $(INCLUDE_DIR)/package.mk
 
+# N1 retains its XFS profile; x86 uses durable system root/overlay.
+# Other targets are outside the supported profile matrix.
+TVGUARD_PROFILE:=$(if $(filter x86_64,$(ARCH)),x86,$(if $(filter aarch64,$(ARCH)),n1,unsupported))
+TVGUARD_IPKG_DIR:=$(if $(filter n1,$(TVGUARD_PROFILE)),$(CURDIR)/profiles/n1/ipkg,$(CURDIR)/ipkg)
+
 define Package/luci-app-tvguard
   SECTION:=luci
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=TV Guard - 家庭电视时间管理
   DEPENDS:=+luci-base +rpcd +curl +uhttpd +jsonfilter
-  PKGARCH:=x86_64
+  PKGARCH:=$(if $(filter n1,$(TVGUARD_PROFILE)),all,x86_64)
   CONFLICTS:=tvguard-agent-bridge
   PROVIDES:=tvguard-agent-bridge
 endef
 
 define Package/luci-app-tvguard/description
   LuCI UI, policy daemon, parent remote, and integrated TV Agent Bridge
-  for x86_64 OpenWrt routers (fw3 or fw4 candidate).
+  for Phicomm N1 (fw3) or x86_64 OpenWrt (fw3/fw4).
 endef
 
 define Build/Prepare
 	$(INSTALL_DIR) $(PKG_BUILD_DIR)/root $(PKG_BUILD_DIR)/htdocs
 	$(CP) ./root/. $(PKG_BUILD_DIR)/root/
 	$(CP) ./htdocs/. $(PKG_BUILD_DIR)/htdocs/
-	sh ./scripts/stage-openwrt-native.sh "$(CURDIR)" "$(PKG_BUILD_DIR)"
+	sh ./scripts/stage-openwrt-native.sh "$(CURDIR)" "$(PKG_BUILD_DIR)" "$(TVGUARD_PROFILE)"
 endef
 
 define Build/Configure
@@ -56,11 +61,11 @@ $(file <$(CURDIR)/ipkg/conffiles)
 endef
 
 define Package/luci-app-tvguard/preinst
-$(file <$(CURDIR)/ipkg/preinst)
+$(file <$(TVGUARD_IPKG_DIR)/preinst)
 endef
 
 define Package/luci-app-tvguard/postinst
-$(file <$(CURDIR)/ipkg/postinst)
+$(file <$(TVGUARD_IPKG_DIR)/postinst)
 endef
 
 define Package/luci-app-tvguard/prerm

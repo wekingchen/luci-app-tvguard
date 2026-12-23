@@ -12,7 +12,8 @@ pair = (p / 'root/usr/libexec/tvguard-agent-bridge-pair').read_text()
 billing = (p / 'root/usr/libexec/tvguard-agent-billing-hint').read_text()
 
 assert '/var/run/tvguard-agent-bridge' in cgi
-assert 'tvguard.main.ip' in cgi
+assert '/usr/libexec/tvguard-device authorize' in cgi
+assert 'tvguard.main.ip' in (p.parent/'root/usr/libexec/tvguard-device').read_text()
 assert 'CONTENT_LENGTH' in cgi
 assert 'REQUEST_METHOD' in cgi and 'REMOTE_ADDR' in cgi
 assert 'agent-bridge.key' in cgi

@@ -1,5 +1,5 @@
 #!/bin/sh /etc/rc.common
-# Run the normal postinst only after the persistent N1 filesystem is mounted.
+# Run the selected profile postinst only once durable storage is available.
 # This service exists only inside the native OpenWrt package.
 START=94
 STOP=9
@@ -7,10 +7,19 @@ STOP=9
 start() {
     [ -x /usr/libexec/tvguard-package-postinst ] || return 1
 
-    /usr/libexec/tvguard-x86-storage || {
-        logger -t tvguard 'native first-boot deferred: x86 durable storage unavailable'
-        return 1
-    }
+    case "$(uname -m)" in
+        aarch64)
+            awk '$2 == "/mnt/mmcblk2p4" { found=1 } END { exit !found }' /proc/mounts || {
+                logger -t tvguard 'native first-boot deferred: N1 persistent volume not mounted'
+                return 1
+            };;
+        x86_64)
+            /usr/libexec/tvguard-x86-storage || {
+                logger -t tvguard 'native first-boot deferred: x86 durable storage unavailable'
+                return 1
+            };;
+        *) return 1;;
+    esac
     /usr/libexec/tvguard-package-postinst || return 1
     /etc/init.d/tvguard-native-bootstrap disable || return 1
 }

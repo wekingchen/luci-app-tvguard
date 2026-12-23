@@ -83,7 +83,7 @@ cat > "$TMP/tables/filter" <<'EOF'
 EOF
 
 CHECK="$TMP/check"
-python3 - "$ROOT/root/usr/libexec/tvguard-compat-check" "$CHECK" "$TMP" <<'PY'
+python3 - "$ROOT/root/usr/libexec/tvguard-compat-check-legacy" "$CHECK" "$TMP" <<'PY'
 from pathlib import Path
 import sys
 src,dst,tmp=sys.argv[1:]

@@ -1,8 +1,17 @@
 # TV Guard · 家庭电视时间管理
 
-> **x86_64 独立兼容候选分支（v0.1.16-r28）**。基于 N1 r27，尚未完成目标 OpenWrt 真机验收；不替换主分支稳定版。使用 `/etc/tvguard` 持久化，支持 fw3 原有隔离规则和 fw4 独立 nftables 表。详见 [x86 兼容说明](docs/X86_64.md)。
+## 当前主线候选 · v0.1.17-r4（N1 与 x86/64）
 
-## 当前稳定版 · v0.1.16-r27（N1 固件升级后 TVGuard 持久化链接自恢复）
+- N1：`luci-app-tvguard_0.1.17-4_all.ipk`，推荐使用 `TVGuard-N1-r4.tar.gz` 离线升级/校验/回退；保留 XFS 数据、Agent 密钥及原控制逻辑。
+- x86/64：`luci-app-tvguard_0.1.17-4_x86_64.ipk`，OpenWrt 24.10.5 opkg/fw4 实际 QEMU 安装、转发、MAC 换 IP、封禁、重载和重启已在 r3 源码完成验证。
+- 支持自定义直连 IPv4 或 MAC 绑定、选择 LAN 接口及刷新发现列表。默认观察模式，IPv6 暂不受控制。
+- 原生 OpenWrt Makefile 按目标架构选用 N1 XFS 或 x86 存储配置。N1 的 all IPK 仅适用于 N1，不是通用 ARM 包。
+- 电视 Agent 仍为原签名 0.3.7（versionCode 20），Bridge 已集成，现有电视无需重装。
+- N1 r2 已真机验证；r4 的 LuCI 真机界面及实际 x86 硬件/电视联动仍需验收。合入主线不等于取代旧稳定 Release。
+
+[设备绑定及验收记录](docs/DEVICE_BINDING.md) · [x86/64 安装说明](docs/X86_64.md)
+
+## 上一正式稳定版 · v0.1.16-r27（N1 固件升级后 TVGuard 持久化链接自恢复）
 
 - **N1 主包**：`luci-app-tvguard_0.1.16-27_all.ipk`。电视端 Agent 仍为固定签名 `0.3.7`（versionCode 20），无需重新安装或重新配对。
 - **修复 N1 OTA 后电视 Agent HTTP 403**：旧系统 `/etc/tvguard -> /mnt/mmcblk2p4/tvguard` 在刷入新固件后变成普通目录。XFS 上 `.layout-v1` 仍存在，原一次性迁移直接跳过，Bridge 可能生成新密钥，电视使用旧密钥被拒绝，LuCI 显示「电视 Agent 暂无上报」。
@@ -177,7 +186,7 @@
 
 面向 OpenWrt/LEDE 的电视使用时间管理。当前优先适配 **Phicomm N1 / LEDE R26.11.3 / fw3 / iptables-legacy** 的单网口旁路由环境。
 
-> **当前稳定版本：v0.1.16-r16。** 详细历史验收记录保留在下文，实际使用和安装以顶部稳定版说明、正式 Release 为准。
+> **历史稳定版本：v0.1.16-r16。** 详细历史验收记录保留在下文，实际使用和安装以顶部稳定版说明、正式 Release 为准。
 
 ## 已实现的基础能力
 

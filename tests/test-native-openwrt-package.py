@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MAKEFILE = (ROOT / "Makefile").read_text()
 VERSION = re.search(r"^PKG_VERSION:=(.+)$", MAKEFILE, re.M).group(1)
 RELEASE = re.search(r"^PKG_RELEASE:=(.+)$", MAKEFILE, re.M).group(1)
-PKG = ROOT / "dist" / f"luci-app-tvguard_{VERSION}-{RELEASE}_all.ipk"
+
 
 def demand(ok: bool, why: str) -> None:
     if not ok:
@@ -29,24 +29,30 @@ def tar_files(blob: bytes) -> dict[str, bytes]:
                 result[member.name.removeprefix("./")] = tf.extractfile(member).read()
     return result
 
-def main() -> None:
+def check_profile(profile: str) -> None:
+    arch = "aarch64" if profile == "n1" else "x86_64"
+    PKG = ROOT / "dist" / (f"n1/luci-app-tvguard_{VERSION}-{RELEASE}_all.ipk" if profile == "n1" else f"luci-app-tvguard_{VERSION}-{RELEASE}_x86_64.ipk")
+    def hook_path(hook):
+        if profile == "n1" and hook in ("preinst", "postinst"):
+            return ROOT / "profiles/n1/ipkg" / hook
+        return ROOT / "ipkg" / hook
     demand(PKG.is_file(), f"build scripts/build-ipk.sh first: {PKG}")
     demand("include $(INCLUDE_DIR)/package.mk" in MAKEFILE, "missing package.mk")
     demand("ln -snf ../init.d/tvguard-native-bootstrap" in MAKEFILE,
            "native rootfs must pre-enable bootstrap before rcS enumerates services")
     demand("feeds/luci/luci.mk" not in MAKEFILE, "luci.mk shadows lifecycle hooks")
     for hook in ("preinst", "postinst", "prerm", "conffiles"):
-        demand(f"$(file <$(CURDIR)/ipkg/{hook})" in MAKEFILE,
+        demand((f"$(file <$(TVGUARD_IPKG_DIR)/{hook})" if hook in ("preinst", "postinst") else f"$(file <$(CURDIR)/ipkg/{hook})") in MAKEFILE,
                f"native package does not reuse ipkg/{hook}")
     for field in ("CONFLICTS:=tvguard-agent-bridge", "PROVIDES:=tvguard-agent-bridge",
-                  "PKGARCH:=all", "DEPENDS:=+luci-base +rpcd +curl +uhttpd +jsonfilter"):
+                  "PKGARCH:=$(if $(filter n1,$(TVGUARD_PROFILE)),all,x86_64)", "DEPENDS:=+luci-base +rpcd +curl +uhttpd +jsonfilter"):
         demand(field in MAKEFILE, f"missing native metadata: {field}")
 
     with tarfile.open(PKG, "r:gz") as outer:
         payload = tar_files(outer.extractfile("./data.tar.gz").read())
         control = tar_files(outer.extractfile("./control.tar.gz").read())
     for hook in ("preinst", "postinst", "prerm", "conffiles"):
-        demand(control[hook] == (ROOT / "ipkg" / hook).read_bytes(),
+        demand(control[hook] == hook_path(hook).read_bytes(),
                f"standalone control/{hook} drift")
 
     with tempfile.TemporaryDirectory(prefix="tvguard-native-") as temp:
@@ -58,7 +64,7 @@ def main() -> None:
         shutil.copytree(ROOT / "htdocs", build / "htdocs", dirs_exist_ok=True,
                         copy_function=shutil.copy2)
         subprocess.run(["sh", str(ROOT / "scripts/stage-openwrt-native.sh"),
-                        str(ROOT), str(build)], check=True)
+                        str(ROOT), str(build), profile], check=True)
 
         staged = {}
         for prefix, folder in (("", build / "root"), ("www/", build / "htdocs")):
@@ -76,7 +82,7 @@ def main() -> None:
         }
         demand(extras == expected, f"unexpected native-only files: {extras ^ expected}")
         demand(staged["usr/libexec/tvguard-package-postinst"] ==
-               (ROOT / "ipkg/postinst").read_bytes(), "native first-boot postinst drift")
+               hook_path("postinst").read_bytes(), "native first-boot postinst drift")
         demand(staged["usr/libexec/tvguard-agent-bridge-setup"] ==
                (ROOT / "bridge/ipkg/postinst").read_bytes(), "Bridge setup drift")
 
@@ -92,7 +98,7 @@ def main() -> None:
         duplicate = build / "root/usr/libexec/tvguard-agent-fusion"
         original = duplicate.read_bytes()
         attempt = subprocess.run(
-            ["sh", str(ROOT / "scripts/stage-openwrt-native.sh"), str(ROOT), str(build)],
+            ["sh", str(ROOT / "scripts/stage-openwrt-native.sh"), str(ROOT), str(build), profile],
             capture_output=True, text=True,
         )
         demand(attempt.returncode != 0 and "collision" in attempt.stderr,
@@ -135,7 +141,7 @@ def main() -> None:
         subprocess.run(
             ["make", "--no-print-directory", "-C", str(ROOT),
              "-f", "Makefile", "-f", str(recipes), "native-recipes",
-             f"TOPDIR={top}"],
+             f"TOPDIR={top}", f"ARCH={arch}"],
             capture_output=True, text=True, check=True,
         )
         image = top / "image"
@@ -149,7 +155,7 @@ def main() -> None:
                    f"actual Makefile install dropped/changed: {path}")
         for hook in ("preinst", "postinst", "prerm", "conffiles"):
             actual = (top / f"native-{hook}").read_bytes()
-            expected_hook = (ROOT / "ipkg" / hook).read_bytes()
+            expected_hook = hook_path(hook).read_bytes()
             if actual != expected_hook:
                 mismatch = next((i for i, (x, y) in enumerate(zip(actual, expected_hook))
                                  if x != y), min(len(actual), len(expected_hook)))
@@ -161,7 +167,8 @@ def main() -> None:
                     f"expected={expected_hook[max(0,mismatch-25):mismatch+55]!r}"
                 )
 
-    print(f"Native staging parity OK ({len(payload)} main IPK files, {len(extras)} native-only files)")
+    print(f"{profile} native staging parity OK ({len(payload)} main IPK files, {len(extras)} native-only files)")
 
 if __name__ == "__main__":
-    main()
+    for profile in ("n1", "x86"):
+        check_profile(profile)

@@ -1,245 +1,99 @@
-name: TV Guard stable release
-
+name: TV Guard verified candidate release
 on:
-  push:
+  workflow_run:
+    workflows: [TV Guard static checks]
+    types: [completed]
     branches: [main]
-    paths:
-      - RELEASE_VERSION
-      - '.github/workflows/release.yml'
   workflow_dispatch:
-
 permissions:
   contents: write
-
+  actions: read
+concurrency:
+  group: tvguard-candidate-release
+  cancel-in-progress: false
 jobs:
   release:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Resolve release version
-        id: version
-        shell: bash
-        run: |
-          set -euo pipefail
-          VERSION="$(tr -d '[:space:]' < RELEASE_VERSION)"
-          case "$VERSION" in
-            [0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "invalid RELEASE_VERSION: $VERSION" >&2; exit 1 ;;
-          esac
-          BUILD_VERSION="$(sed -n 's/^VERSION="${1:-\([^"]*\)}"/\1/p' scripts/build-ipk.sh)"
-          BUILD_RELEASE="$(sed -n 's/^RELEASE="${2:-\([^"]*\)}"/\1/p' scripts/build-ipk.sh)"
-          [ "$VERSION" = "$BUILD_VERSION" ] || {
-            echo "RELEASE_VERSION=$VERSION does not match build default=$BUILD_VERSION" >&2
-            exit 1
-          }
-          case "$BUILD_RELEASE" in ''|*[!0-9]*) echo "invalid build release: $BUILD_RELEASE" >&2; exit 1 ;; esac
-          AGENT_VERSION="$(sed -n "s/^[[:space:]]*versionName '\([^']*\)'.*/\1/p" tvguard-agent/app/build.gradle | head -n1)"
-          AGENT_CODE="$(sed -n 's/^[[:space:]]*versionCode \([0-9][0-9]*\).*/\1/p' tvguard-agent/app/build.gradle | head -n1)"
-          test -n "$AGENT_VERSION"
-          case "$AGENT_CODE" in ''|*[!0-9]*) echo "invalid Agent versionCode: $AGENT_CODE" >&2; exit 1 ;; esac
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "package_release=$BUILD_RELEASE" >> "$GITHUB_OUTPUT"
-          echo "agent_version=$AGENT_VERSION" >> "$GITHUB_OUTPUT"
-          echo "agent_code=$AGENT_CODE" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Build and validate main IPK
-        shell: bash
-        run: |
-          set -euo pipefail
-          VERSION="${{ steps.version.outputs.version }}"
-          RELEASE="${{ steps.version.outputs.package_release }}"
-          sh scripts/build-ipk.sh "$VERSION" "$RELEASE"
-          PKG="dist/luci-app-tvguard_${VERSION}-${RELEASE}_all.ipk"
-          test -f "$PKG"
-          test "$(od -An -tx1 -N2 "$PKG" | tr -d ' \n')" = 1f8b
-          tar -tzf "$PKG" | grep -q './control.tar.gz'
-          python3 scripts/verify-ipk.py "$PKG" "$VERSION" "$RELEASE"
-
-      - uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Check hosted Android SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] ||
-             [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
-            sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
-          fi
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Prepare permanent Agent release keystore
-        shell: bash
-        env:
-          TVGUARD_KEYSTORE_B64: ${{ secrets.TVGUARD_KEYSTORE_B64 }}
-        run: |
-          set -euo pipefail
-          test -n "$TVGUARD_KEYSTORE_B64"
-          KEYSTORE="$RUNNER_TEMP/tvguard-release.p12"
-          printf '%s' "$TVGUARD_KEYSTORE_B64" | base64 --decode > "$KEYSTORE"
-          chmod 600 "$KEYSTORE"
-          ACTUAL_SHA256="$(sha256sum "$KEYSTORE" | awk '{print $1}')"
-          EXPECTED_SHA256="96e920be816ff3a59c8b914f99909a5da9c6c59b07ccc833ee901b2700bc74a8"
-          test "$ACTUAL_SHA256" = "$EXPECTED_SHA256"
-          echo "TVGUARD_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
-
-      - name: Build permanently signed TV Agent APK
-        working-directory: tvguard-agent
-        env:
-          TVGUARD_STORE_PASSWORD: ${{ secrets.TVGUARD_STORE_PASSWORD }}
-          TVGUARD_KEY_ALIAS: ${{ secrets.TVGUARD_KEY_ALIAS }}
-          TVGUARD_KEY_PASSWORD: ${{ secrets.TVGUARD_KEY_PASSWORD }}
-        run: gradle --no-daemon :app:assembleRelease
-
-      - name: Verify Agent APK signature and stage release asset
-        shell: bash
-        run: |
-          set -euo pipefail
-          SRC="tvguard-agent/app/build/outputs/apk/release/app-release.apk"
-          AGENT_VERSION="${{ steps.version.outputs.agent_version }}"
-          APK="dist/tvguard-agent_${AGENT_VERSION}-release-signed.apk"
-          test -s "$SRC"
-          test "$(stat -c%s "$SRC")" -lt 1048576
-          unzip -l "$SRC" | grep -q classes.dex
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$SRC" |
-            tee "$RUNNER_TEMP/apksigner.txt"
-          EXPECTED_CERT_SHA256="f4c300999b1bb3f04f4f80a630ebd5273dd268810a35b25b6c4c60a63cf376fa"
-          ACTUAL_CERT_SHA256="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apksigner.txt" |
-            head -n1 | tr '[:upper:]' '[:lower:]' | tr -d ':[:space:]')"
-          test "$ACTUAL_CERT_SHA256" = "$EXPECTED_CERT_SHA256"
-          cp "$SRC" "$APK"
-          test -s "$APK"
-          echo "Release signer SHA256 verified: $ACTUAL_CERT_SHA256"
-
-      - name: Publish or refresh complete GitHub Release
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Require a successful aggregate main CI for this exact revision
+        id: gate
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_RUN: ${{ github.event.workflow_run.id }}
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${{ steps.version.outputs.version }}"
-          RELEASE="${{ steps.version.outputs.package_release }}"
-          TAG="${{ steps.version.outputs.tag }}"
-          PKG="dist/luci-app-tvguard_${VERSION}-${RELEASE}_all.ipk"
-          AGENT_VERSION="${{ steps.version.outputs.agent_version }}"
-          AGENT_CODE="${{ steps.version.outputs.agent_code }}"
-          APK="dist/tvguard-agent_${AGENT_VERSION}-release-signed.apk"
-          test -s "$PKG"
-          test -s "$APK"
-
-          cat > /tmp/release-notes.md <<EOF
-          # TV Guard v${VERSION}-r${RELEASE} · 稳定发布
-
-          主包：luci-app-tvguard_${VERSION}-${RELEASE}_all.ipk
-          电视 Agent：tvguard-agent_${AGENT_VERSION}-release-signed.apk（versionCode ${AGENT_CODE}）
-          已安装同版本固定签名 Agent 的电视无需重复安装 APK；N1 只需主 IPK。
-
-          ## 本版主要功能
-          - 儿童模式、家长模式、锁定模式、时间规则、奖励与撤销；正式控制、RAW 电视隔离与代理边界保持独立。
-          - Adaptive/Fusion 联合电视 Agent 的播放、暂停、App 首页及系统首页识别；低码率播放继续采用保守计时，已有多 App 真机验收。
-          - 儿童累计观看时长、Bark 每日汇总与历史学习记录；Agent Bridge 已完整合入 N1 主包。
-          - 家长遥控：本地 HTTP、Cloudflare Tunnel 外网 HTTPS，独立配对、长期授权、单设备撤销、设备自定义备注。
-          - LuCI 家长遥控及远程访问桌面/移动界面、配对码倒计时、精简状态、Token/Metrics 保护与诊断。
-          - iPhone 独立 Web App 安全区修复、模式与奖励卡片微调、远程在线标签简化为「远程连接正常」；r18 更换静态 JS/CSS 版本地址，防止 r17 脚本缓存复用；未更改后台计时/控制/配对。
-          - r19 修复 LuCI 家长遥控与远程访问的深色模式：配对码及辅助文字高对比、卡片标题隔离主题样式、两页共用 CSS 缓存版本更新；不涉及控制逻辑。
-          - r20 以「概览」作为统一视觉基准：设置、家长遥控、远程访问使用一致的透明卡片、指标、标题、原生 LuCI 按钮及手机响应布局。设置仍为原生 UCI 表单。
-          - r21 将相同视觉规范扩展到独立家长遥控 Web App：透明细边卡片、灰阶统计块、紧凑层级、深浅色可读性与 44px 触控目标；保留 iPhone 安全区和原控制逻辑。
-          - r22 统一家长遥控右上角连接标签格式：内网直连 · 在线 / 远程连接 · 在线；待配对、连接异常和操作待确认也使用「连接方式 · 状态」，控制与授权不变。
-          - r23 TVGuard 专用 cloudflared 固定 HTTP/2（TCP 7844）；只对运行中、所有权匹配的旧容器升级，连接成功后清理暂存旧容器，失败恢复旧容器；保持 Token、容器隔离与其它 Tunnel 不变。
-          - r24 允许在 LuCI「远程访问」应用 Portainer 已拉取的本地最新 cloudflared 镜像。比较当前容器与本地 latest 的不可变镜像 ID；只更新 TVGuard 专用运行容器，保留旧容器备份，待新 HTTP/2 边缘注册且镜像 ID 核验通过后清理，失败自动恢复。无需再 docker pull，不动其它 Tunnel。
-          - r25 修复 N1 重启时家长遥控服务启动早于 br-lan IPv4 的竞态：有限等待、回环 HTTP 兜底、netifd LAN up/update 自动重新绑定；LuCI 状态改为真实探测内网 HTTP，不再配置开启即报告内网可用。
-          - r26 增加独立 procd 的家长遥控 HTTP 健康巡检：每分钟探测 CGI 401 与已开启 LAN 的 HTTP 200，连续两次失败后仅重启遥控服务；开机宽限、10 分钟冷却、XFS 和用户主动停用门禁，日志可追踪；升级/卸载正确维护 watchdog。
-          - r27 修复 N1 固件升级后 /etc/tvguard 原 XFS 软链接丢失导致电视 Agent 因密钥变化返回 403 的问题：确认 XFS 旧密钥有效后直接删除新普通目录并恢复软链接（不备份新目录），禁止覆盖原配对身份；拒绝误删挂载点和不可信链接。
-          - r27 还阻止 preinst 的临时配对密钥快照在恢复链接后写回 XFS、覆盖旧密钥。电视端 Agent APK 不变；已实测手动重建链接能恢复上报，自动恢复待下一次实际固件升级验收。
-
-          ## 真机与发布验证
-          - 用户已确认 N1 上正式控制、计时、局域网家长遥控及 https://tv.rqqr.de 外网访问正常。
-          - 用户已确认 r16 两页 LuCI UI 正常，N1 重启后服务运行正常。
-          - 用户于 2026-11-18 提供 r17 iPhone 主屏 Web App 真机截图，顶部标题和控制卡片正常可见；随后发现状态标签疑似缓存未更新，r18 已修复静态资源缓存键，待实机复核。
-          - CI 通过真实 BusyBox/CGI、LuCI 交互、权限、核心计时、代理隔离、Agent Bridge 和 Android 6 Agent 冒烟测试。
-          - 电视 Agent 保持固定签名，APK 由 Release 工作流校验证书，避免覆盖升级丢失数据。
-
-          ## 使用与安全说明
-          - 公网入口：https://tv.rqqr.de；Tunnel 仅回源 TVGuard 独立服务 http://localhost:18765，不公开 LuCI/RPCD/SSH。
-          - 本安装没有启用 Cloudflare Access（用户选择），公网能打开配对页面，但控制操作必须持有 TVGuard 设备授权。
-          - 家中 HTTP 明文，仅在可信家庭 Wi-Fi 使用；浏览器清理 Cookie/无痕模式可能要求重新配对。
-          - Safari 可把 https://tv.rqqr.de 添加到 iPhone 主屏幕，内外网统一走 Tunnel；该个人桌面操作无需修改 N1。
-          - N1 的长期持久数据、UCI、Tunnel Token、其他 Docker 服务及 ZeroTier 均不因发布而重建。
-          - 对未确认证据的极端断电、未来 OTA、长时间稳定性不作额外保证，后续按实际维护时机观察。
-
-          详细文档：docs/RELEASE_0.1.16.md、docs/PARENT_REMOTE.md、docs/REMOTE_ACCESS.md。
-          EOF
+          sha="$(git rev-parse HEAD)"
+          main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          test "$sha" = "$main"
+          id="$EVENT_RUN"
+          if [ -z "$id" ]; then
+            id="$(gh run list --workflow ci.yml --branch main --commit "$sha" --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          fi
+          test -n "$id"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" |
+            jq -e --arg sha "$sha" '.head_sha == $sha and .head_branch == "main" and .event == "push" and .conclusion == "success" and .path == ".github/workflows/ci.yml"' >/dev/null
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Download exact tested packages and original signed Agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.gate.outputs.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh run download "$RUN_ID" -n tvguard-n1-r4 -D dist
+          gh run download "$RUN_ID" -n tvguard-x86-r4 -D dist
+          tar -xOzf dist/TVGuard-N1-r4.tar.gz tvguard-n1-r4/luci-app-tvguard_0.1.17-4_all.ipk > dist/luci-app-tvguard_0.1.17-4_all.ipk
+          tar -xOzf dist/TVGuard-N1-r4.tar.gz tvguard-n1-r4/candidate.sha256 > dist/candidate.sha256
+          (cd dist && sha256sum -c candidate.sha256)
+          python3 scripts/verify-ipk.py dist/luci-app-tvguard_0.1.17-4_all.ipk 0.1.17 4
+          python3 tests/verify-n1-binding.py dist/luci-app-tvguard_0.1.17-4_all.ipk
+          python3 tests/verify-x86-ipk.py dist/luci-app-tvguard_0.1.17-4_x86_64.ipk
+          # Agent source is unchanged; publish the exact original signed binary.
+          gh release download v0.1.16 -p tvguard-agent_0.3.7-release-signed.apk -D dist
+          (cd dist; echo '668c5f45d3f4c90cb5e35af20840cb33eaaedd487565dd2ab1ac85300f87cc4a  tvguard-agent_0.3.7-release-signed.apk' | sha256sum -c -)
+          (cd dist; sha256sum luci-app-tvguard_*.ipk TVGuard-N1-r4.tar.gz tvguard-agent_0.3.7-release-signed.apk > SHA256SUMS)
+      - name: Publish dual-platform prerelease without altering r27
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_SHA: ${{ steps.gate.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat RELEASE_VERSION)" = 0.1.17
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$TESTED_SHA"
+          TAG=v0.1.17-r4
           if gh release view "$TAG" >/dev/null 2>&1; then
-            # Remove stale Agent assets left by older hard-coded filenames so
-            # each stable release exposes exactly one current signed APK.
-            gh release view "$TAG" --json assets --jq '.assets[].name' |
-              while IFS= read -r asset; do
-                case "$asset" in
-                  tvguard-agent_*-release-signed.apk)
-                    [ "$asset" = "$(basename "$APK")" ] ||
-                      gh release delete-asset "$TAG" "$asset" --yes
-                    ;;
-                esac
-              done
-            # This release tag is retained across package revisions. Keep only
-            # the current IPK to avoid users mistakenly installing an older rN.
-            gh release view "$TAG" --json assets --jq '.assets[].name' |
-              while IFS= read -r asset; do
-                case "$asset" in
-                  luci-app-tvguard_*_all.ipk)
-                    [ "$asset" = "$(basename "$PKG")" ] ||
-                      gh release delete-asset "$TAG" "$asset" --yes
-                    ;;
-                esac
-              done
-            gh release edit "$TAG" --title "TV Guard v$VERSION" --notes-file /tmp/release-notes.md
-            gh release upload "$TAG" "$PKG" "$APK" --clobber
+            # An already published build is immutable; never overwrite assets.
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$TESTED_SHA"
+            mkdir -p "$RUNNER_TEMP/published"
+            gh release download "$TAG" -p SHA256SUMS -D "$RUNNER_TEMP/published"
+            cmp dist/SHA256SUMS "$RUNNER_TEMP/published/SHA256SUMS"
           else
-            gh release create "$TAG" "$PKG" "$APK" --target "$GITHUB_SHA" --title "TV Guard v$VERSION" --notes-file /tmp/release-notes.md
+            gh release create "$TAG" dist/luci-app-tvguard_0.1.17-4_all.ipk dist/luci-app-tvguard_0.1.17-4_x86_64.ipk dist/TVGuard-N1-r4.tar.gz dist/tvguard-agent_0.3.7-release-signed.apk dist/SHA256SUMS --target "$TESTED_SHA" --prerelease --title 'TVGuard v0.1.17-r4 · N1 / x86_64 候选版' --notes-file docs/DEVICE_BINDING.md
           fi
-
-      - name: Remove temporary release keystore
-        if: always()
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/tvguard-release.p12"
-
-      - name: Remove merged development branches
-        if: success()
+      - name: Remove only fully merged temporary device-binding branches
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          for branch in \
-            feat/initial-shadow-mvp \
-            feat/v0.1.13-agent-integration \
-            feat/v0.1.13-smart-billing \
-            feat/v0.1.14-integrated-agent-bridge \
-            chore/v0.1.14-release-refresh \
-            feat/v0.1.15-multi-app-generalization \
-            feat/v0.1.16-tunnel-ui \
-            fix/v0.1.16-r17-iphone-pwa \
-            fix/v0.1.16-r17-release-asset-hygiene \
-            fix/v0.1.16-r18-pwa-cache-bust \
-            fix/v0.1.16-r19-dark-console-contrast \
-            feat/v0.1.16-r20-overview-ui-unification \
-            feat/v0.1.16-r21-pwa-overview-polish \
-            fix/v0.1.16-r22-connection-status-format \
-            fix/v0.1.16-r23-cloudflared-http2 \
-            feat/v0.1.16-r24-apply-local-cloudflared-image \
-            fix/v0.1.16-r25-remote-coldboot-recovery \
-            feat/v0.1.16-r26-remote-watchdog; do
+          for branch in feat/device-binding-v017 feat/x86-64-compatibility; do
             encoded="${branch//\//%2F}"
-            # Best-effort cleanup only; release success must not depend on an
-            # already-deleted development branch.
-            gh api -X DELETE \
-              "repos/${GITHUB_REPOSITORY}/git/refs/heads/${encoded}" \
-              >/dev/null 2>&1 || true
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$encoded" >/dev/null 2>&1; then
+              echo "$branch already absent"
+              continue
+            fi
+            status="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...${encoded}" --jq .status)"
+            case "$status" in
+              behind|identical) gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$encoded"; echo "Removed $branch";;
+              *) echo "Preserving $branch (not fully merged: $status)";;
+            esac
           done

@@ -111,7 +111,7 @@ export MOCK_ISOLATION=ok
 
 # A disposable test copy has a mock IPT and PATH; installed binary is fixed.
 FW="$TMP/tvguard-fw"
-python3 - "$ROOT/root/usr/libexec/tvguard-fw" "$FW" "$TMP" <<'PY'
+python3 - "$ROOT/root/usr/libexec/tvguard-fw-r27" "$FW" "$TMP" <<'PY'
 from pathlib import Path
 import sys
 src,dest,root=sys.argv[1:]

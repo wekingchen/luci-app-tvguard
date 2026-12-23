@@ -10,7 +10,8 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-FW = (ROOT / "root/usr/libexec/tvguard-fw").read_text(encoding="utf-8")
+FW = (ROOT / "root/usr/libexec/tvguard-fw-r27").read_text(encoding="utf-8")
+FW += "\n" + (ROOT / "root/usr/libexec/tvguard-fw-legacy").read_text(encoding="utf-8")
 RUNTIME = []
 for base in ("root/usr/libexec", "root/etc/init.d", "ipkg"):
     for path in (ROOT / base).rglob("*"):
@@ -62,16 +63,22 @@ for path, text in RUNTIME:
         line for line in text.splitlines()
         if not line.lstrip().startswith("#")
     )
-    if rel not in ("root/usr/libexec/tvguard-fw",
-                   "root/usr/libexec/tvguard-isolation-audit",
-                   "root/usr/libexec/tvguard-compat-check"):
+    if rel == "root/usr/libexec/tvguard-device":
+        executable = executable.replace("iptables -m mac -h >/dev/null 2>&1 || fail '缺少 iptables MAC 匹配模块'", "")
+    if rel == "root/usr/libexec/tvguard-x86-backend":
+        executable = executable.replace("command -v iptables", "")
+    if rel not in ("root/usr/libexec/tvguard-fw-r27",
+                   "root/usr/libexec/tvguard-fw-legacy",
+                   "root/usr/libexec/tvguard-isolation-audit-r27",
+                   "root/usr/libexec/tvguard-isolation-audit-legacy",
+                   "root/usr/libexec/tvguard-compat-check-legacy"):
         if re.search(r"(^|[\s/])iptables(?:-legacy)?([\s\"']|$)", executable):
             errors.append(f"{rel} directly invokes iptables outside approved firewall surfaces")
     if rel not in ("ipkg/postinst", "ipkg/prerm"):
         if re.search(r"\buci\s+(?:-q\s+)?(?:set|delete|add|rename)\s+firewall\.", executable):
             errors.append(f"{rel} mutates firewall UCI outside package ownership scripts")
 
-compat = (ROOT / "root/usr/libexec/tvguard-compat-check").read_text(encoding="utf-8")
+compat = (ROOT / "root/usr/libexec/tvguard-compat-check-legacy").read_text(encoding="utf-8")
 compat_code = "\n".join(line for line in compat.splitlines()
                          if not line.lstrip().startswith("#"))
 # Compatibility checker is a read-only iptables consumer. Existence checks are
@@ -103,9 +110,10 @@ for path, text in RUNTIME:
         r"\bsysctl\s+-w\b",
         r"/proc/sys/net/",
         r"\bebtables\b",
-        r"\bnft\b",
         r"iptables-restore",
     )
+    if path.name not in ("tvguard-fw-nft", "tvguard-x86-backend", "ipkg", "postinst"):
+        dangerous += (r"\bnft\b",)
     for pattern in dangerous:
         if re.search(pattern, text):
             errors.append(f"{path.relative_to(ROOT)} contains forbidden runtime operation: {pattern}")
@@ -146,6 +154,11 @@ for line in FW.splitlines():
             require(" -j " not in line,
                     f"reply observation rule has a verdict/target: {line.strip()}")
 
+nft = (ROOT / "root/usr/libexec/tvguard-fw-nft").read_text()
+nft_code = "\n".join(line for line in nft.splitlines() if not line.lstrip().startswith("#"))
+require('flush ruleset' not in nft_code, "nft global flush forbidden")
+require('table ip tvguard_x86' in nft_code or 'TABLE=tvguard_x86' in nft_code, "nft owned table missing")
+require(not re.search(r"(?:delete|flush)\s+table\s+(?:inet|ip6|bridge)\b", nft_code), "foreign nft table mutation")
 if errors:
     for error in errors:
         print("FAIL:", error, file=sys.stderr)

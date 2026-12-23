@@ -157,13 +157,13 @@ function nodeWithClass(root, name) {
     assert(strings(t.tree).includes('tv.rqqr.de'));
     assert(strings(t.tree).includes('127.0.0.1:20241'));
     assert(strings(t.tree).includes('HTTP/2（TCP 7844）'), 'Tunnel must show configured transport');
-    assert(strings(t.tree).includes('检测到 N1 本地 latest 镜像'), 'local image comparison missing');
+    assert(strings(t.tree).includes('检测到 路由器 本地 latest 镜像'), 'local image comparison missing');
     const applyImage = find(t.tree,'button','应用本地最新镜像');
     assert(!applyImage.disabled, 'new local image should enable apply action');
     await applyImage.attrs.click();
     assert(t.calls.some(x=>x.cmd.includes('tvguard-tunnel-manage') && x.args[0] === 'apply-image'),
       'image apply must use the write-authorized wrapper');
-    assert(strings(t.tree).includes('当前容器已使用 N1 本地最新镜像'));
+    assert(strings(t.tree).includes('当前容器已使用 路由器 本地最新镜像'));
     assert(applyImage.disabled, 'same image should not be applied twice');
 
     assert(strings(t.tree).includes('Token 已配置'));

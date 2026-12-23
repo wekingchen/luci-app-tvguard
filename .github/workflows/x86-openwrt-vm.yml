@@ -1,12 +1,6 @@
 name: TVGuard actual OpenWrt x86 VM
 on:
-  push:
-    branches: [feat/device-binding-v017]
-    paths:
-      - '.github/workflows/x86-openwrt-vm.yml'
-      - 'tests/test-openwrt-x86-vm.py'
-      - 'root/usr/libexec/tvguard-fw-nft'
-      - 'ipkg/postinst'
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,9 +34,9 @@ jobs:
           test -s openwrt.img
           fdisk -l openwrt.img
       - name: Build candidate
-        run: sh scripts/build-ipk.sh 0.1.17 3
+        run: sh scripts/build-ipk.sh 0.1.17 4
       - name: Boot OpenWrt and exercise TVGuard across real guest network
-        run: sudo /usr/bin/python3 tests/test-openwrt-x86-vm.py openwrt.img dist/luci-app-tvguard_0.1.17-3_x86_64.ipk
+        run: sudo /usr/bin/python3 tests/test-openwrt-x86-vm.py openwrt.img dist/luci-app-tvguard_0.1.17-4_x86_64.ipk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

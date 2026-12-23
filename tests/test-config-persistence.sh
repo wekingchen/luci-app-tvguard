@@ -22,6 +22,8 @@ from pathlib import Path
 import sys
 src,dst,tmp=sys.argv[1:]
 s=Path(src).read_text()
+Path(tmp+"/mmc").mkdir(exist_ok=True)
+s=s.replace('$(uname -m)', 'aarch64').replace('[ -d /mnt/mmcblk2p4 ]', '[ -d "'+tmp+'/mmc" ]')
 s=s.replace('/etc/config/tvguard', tmp+'/etc/config/tvguard')
 s=s.replace('/usr/libexec/tvguard-data', tmp+'/data')
 s=s.replace('/tmp/tvguard-config-restore-needed', tmp+'/restore-needed')

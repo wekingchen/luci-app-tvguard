@@ -70,6 +70,10 @@ const form = {
 
 let loaded = false;
 const uci = {
+    get(config, section, field) {
+        assert.equal(config, 'tvguard'); assert.equal(section, 'main');
+        return ({ip:'192.168.101.76', interface:'br-lan'})[field];
+    },
     load(name) {
         assert.equal(name, 'tvguard');
         loaded = true;
@@ -95,10 +99,10 @@ const factory = new Function('view', 'form', 'uci', 'fs', 'ui', 'E', source);
 const page = factory(view, form, uci, mockFs, mockUi, E);
 
 (async () => {
-    await page.load();
+    const info = await page.load();
     assert.equal(loaded, true);
 
-    const root = await page.render();
+    const root = await page.render(info);
     assert.equal(root.attrs.class, 'tvg-settings-root');
     assert.equal(root.children[0].tag, 'link');
     const makefile = fs.readFileSync('Makefile', 'utf8');
@@ -114,14 +118,14 @@ const page = factory(view, form, uci, mockFs, mockUi, E);
     assert.match(map.description, /高风险功能/);
     assert.deepEqual(
         map.sections.map(section => section.title),
-        ['每日额度', '可使用时段', '计时判断', '每日观看日报 · Bark', '设备绑定（只读）']
+        ['每日额度', '可使用时段', '计时判断', '每日观看日报 · Bark', '电视设备绑定']
     );
 
     const options = map.sections.flatMap(section => section.options);
     const byName = Object.fromEntries(options.map(option => [option.name, option]));
 
     for (const name of ['weekday_minutes', 'weekend_minutes', 'max_bonus_minutes', 'allow_start',
-                        'allow_end', 'silence_seconds', 'child_name', 'bark_enabled', 'bark_server', 'bark_key', 'bark_key2', 'bark_daily_time', '_bark_test', 'ip', 'interface']) {
+                        'allow_end', 'silence_seconds', 'child_name', 'bark_enabled', 'bark_server', 'bark_key', 'bark_key2', 'bark_daily_time', '_bark_test']) {
         assert.ok(byName[name], 'missing settings field: ' + name);
         assert.ok(byName[name].description.length > 0, 'missing description: ' + name);
     }
@@ -160,8 +164,10 @@ const page = factory(view, form, uci, mockFs, mockUi, E);
     assert.notEqual(byName.bark_key2.validate('main', 'bad/key2'), true);
     assert.equal(byName.bark_daily_time.validate('main', '00:05'), true);
     assert.notEqual(byName.bark_daily_time.validate('main', '24:00'), true);
-    assert.equal(byName.ip.type, 'DummyValue');
-    assert.equal(byName.interface.type, 'DummyValue');
+    assert.equal(byName._binding.type, 'DummyValue');
+    assert.equal(byName._binding.cfgvalue(), '192.168.101.76 · br-lan');
+    assert.equal(byName.ip, undefined);
+    assert.equal(byName.interface, undefined);
 
     assert.equal(byName.allow_start.validate('main', '08:00'), true);
     assert.equal(byName.allow_end.validate('main', '23:59'), true);

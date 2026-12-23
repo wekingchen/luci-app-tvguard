@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
     d=root/'mnt/mmcblk2p4/tvguard'
     (root/'etc/tvguard').symlink_to(d)
     old='v0.1.16-r27-ota-etc-link-recovery'
-    new='v0.1.17-r3-n1-candidate'
+    new='v0.1.17-r4-n1-candidate'
     build=write('usr/share/tvguard/build-id',old)
     state='DATA_ROOT_MODE=persistent\nTODAY=2026-12-22\nUSED_S=120\nMODE=child\nBONUS_S=900\nBLOCKED=0\n'
     data=write('mnt/mmcblk2p4/tvguard/state',state)
@@ -43,7 +43,7 @@ esac
 echo reset > {config}
 if [ -f regress ]; then sed -i s/USED_S=.*/USED_S=1/ {ram}; fi''')
     a=write('luci-app-tvguard_0.1.16-27_all.ipk','r27')
-    n=write('luci-app-tvguard_0.1.17-3_all.ipk','r3')
+    n=write('luci-app-tvguard_0.1.17-4_all.ipk','r4')
     digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
     write('candidate.sha256',digest(n)+'  '+n.name+'\n')
     script=Path('tools/n1-trial.sh').read_text().replace('77642bd8b1dccd4a6b0339cde583389a2f47fa754334ca5753a8bd24dcbc672a',digest(a))
@@ -54,7 +54,7 @@ if [ -f regress ]; then sed -i s/USED_S=.*/USED_S=1/ {ram}; fi''')
     n.write_text('broken')
     run('upgrade',False)
     assert build.read_text()==old
-    n.write_text('r3')
+    n.write_text('r4')
     write('fail','1')
     run('upgrade',False)
     (root/'fail').unlink()
@@ -77,4 +77,9 @@ if [ -f regress ]; then sed -i s/USED_S=.*/USED_S=1/ {ram}; fi''')
     assert config.read_text()=='r2-existing-MAC-settings'
     assert build.read_text().strip()==new
     print('PASS: r2 MAC upgrade preserves config')
+    build.write_text('v0.1.17-r3-n1-candidate')
+    run('upgrade')
+    assert config.read_text()=='r2-existing-MAC-settings'
+    assert build.read_text().strip()==new
+    print('PASS: r3 MAC upgrade preserves config')
     print('PASS: corrupt package, installer failure, config recovery, rollback retains new usage and bonus, regression detection')

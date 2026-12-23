@@ -29,7 +29,7 @@ SH
 chmod +x "$TMP/bin/uci" "$TMP/bin/date"
 
 POLICY="$TMP/policy"
-python3 - "$ROOT/root/usr/libexec/tvguard-fw" "$POLICY" "$TMP" <<'PY'
+python3 - "$ROOT/root/usr/libexec/tvguard-fw-r27" "$POLICY" "$TMP" <<'PY'
 from pathlib import Path
 import sys
 src,dst,tmp=sys.argv[1:]

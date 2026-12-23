@@ -10,11 +10,20 @@ with tempfile.TemporaryDirectory() as folder:
     key.write_text('0123456789abcdef0123456789abcdef\n')
     state=d/'ram'
     uci=d/'uci'
-    uci.write_text('#!/bin/sh\nprintf "192.168.101.76\\n"\n')
+    uci.write_text("""#!/bin/sh
+case "$*" in
+    *tvguard.main.interface) echo br-lan;;
+    *tvguard.main.ip) echo 192.168.101.76;;
+    *) exit 1;;
+esac
+""")
     uci.chmod(0o755)
+    auth=d/'device'
+    auth.write_text((root.parent/'root/usr/libexec/tvguard-device').read_text().replace('uci -q get',str(uci)+' -q get'))
+    auth.chmod(0o755)
     script=(source.replace('/etc/tvguard/agent-bridge.key',str(key))
                  .replace('/var/run/tvguard-agent-bridge',str(state))
-                 .replace('uci -q get tvguard.main.ip',str(uci)+' -q get tvguard.main.ip'))
+                 .replace('/usr/libexec/tvguard-device',str(auth)))
     target=d/'bridge'
     target.write_text(script)
     target.chmod(0o755)

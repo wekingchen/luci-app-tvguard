@@ -119,7 +119,7 @@ SH
 chmod +x "$TMP/iptables"
 
 AUDIT="$TMP/audit"
-python3 - "$ROOT/root/usr/libexec/tvguard-isolation-audit" "$AUDIT" "$TMP/iptables" <<'PY'
+python3 - "$ROOT/root/usr/libexec/tvguard-isolation-audit-r27" "$AUDIT" "$TMP/iptables" <<'PY'
 from pathlib import Path
 import sys
 src, dest, ipt = sys.argv[1:]
