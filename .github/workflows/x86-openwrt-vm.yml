@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tvguard-x86-openwrt-vm
+  group: tvguard-x86-openwrt-vm-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   openwrt:

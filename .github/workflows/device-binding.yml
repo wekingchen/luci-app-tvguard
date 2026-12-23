@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tvguard-device-binding
+  group: tvguard-device-binding-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   candidate:
