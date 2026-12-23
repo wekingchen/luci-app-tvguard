@@ -86,10 +86,37 @@ def guest(vm, cmd, timeout=90):
     print("guest:", cmd, flush=True)
     vm.sendline("sh -c " + shlex.quote("set -e; " + cmd)
                 + "; printf '\\n" + token + ":%s\\n' $?")
-    vm.expect(r"\r?\n" + token + r":([0-9]+)\r?\n", timeout=timeout)
+    vm.expect(r"\r*\n" + token + r":([0-9]+)\r*\n", timeout=timeout)
     output = vm.before
-    require(vm.match.group(1) == "0", output)
+    code = vm.match.group(1)
+    require(code == "0", f"guest exit {code}: {output}")
+    print("guest command completed", flush=True)
     return output
+
+def wait_guest_ready(vm, timeout=180):
+    # The serial shell can appear before first-boot UCI defaults are generated.
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            guest(vm, 'uci -q get network.lan >/dev/null; '
+                      'uci -q get network.wan >/dev/null; '
+                      'ubus call network.interface.lan status >/dev/null; '
+                      'ubus call network.interface.wan status >/dev/null', timeout=20)
+            print("PASS: OpenWrt network configuration ready", flush=True)
+            return
+        except AssertionError:
+            time.sleep(3)
+    raise RuntimeError("OpenWrt first-boot network defaults not ready")
+
+def wait_lan(timeout=60):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            ping(LAN)
+            return
+        except AssertionError:
+            time.sleep(2)
+    raise RuntimeError("guest LAN not reachable")
 
 def check_gate(vm, state):
     guest(vm, f'[ "$(/usr/libexec/tvguard-fw inspect)" = {state} ]; '
@@ -108,11 +135,11 @@ def boot(log):
 
 def test(vm):
     prompt(vm)
+    wait_guest_ready(vm)
     guest(vm, 'test "$(uname -m)" = x86_64; test -x /sbin/fw4; '
               'cat /etc/openwrt_release; '
               f'uci set network.lan.ipaddr={LAN}; uci commit network; /etc/init.d/network restart')
-    time.sleep(8)
-    ping(LAN)
+    wait_lan()
     for i in range(12):
         try:
             guest(vm, 'ubus call network.interface.wan status | jsonfilter -e "@.up" | grep -qx true')
@@ -132,6 +159,7 @@ def test(vm):
     check_gate(vm, "allowed")
     probe_http()
     ping(LAN)
+    guest(vm, f"ping -c 2 -W 2 {OLD}; ip -4 neigh show dev br-lan")
     guest(vm, f'/usr/libexec/tvguardctl bind br-lan mac {MAC}; '
               f'[ "$(/usr/libexec/tvguard-device current)" = {OLD} ]')
     probe_http()
@@ -141,7 +169,7 @@ def test(vm):
     ping(LAN)
     # Remove only the simulated guest's old neighbor entry, matching normal
     # expiration; separate Linux kernel tests exercise stale-neighbor ambiguity.
-    guest(vm, f'ip neigh del {OLD} dev br-lan 2>/dev/null || :; '
+    guest(vm, f'ip neigh del {OLD} dev br-lan 2>/dev/null || :; ping -c 2 -W 2 {NEW}; '
               f'[ "$(/usr/libexec/tvguard-device current)" = {NEW} ]')
     probe_http()
     guest(vm, 'uci set tvguard.main.allow_enforcement=1; uci commit tvguard; '
@@ -160,7 +188,9 @@ def test(vm):
     vm.sendline("reboot")
     time.sleep(25)
     prompt(vm)
-    ping(LAN)
+    wait_guest_ready(vm)
+    wait_lan()
+    guest(vm, f"ping -c 2 -W 2 {NEW}")
     guest(vm, f'[ "$(uci get tvguard.main.mac)" = {MAC} ]; '
               f'[ "$(/usr/libexec/tvguard-device current)" = {NEW} ]; '
               'sha256sum -c /etc/tvg-vm-key.sha; /etc/init.d/tvguard running; '
@@ -191,6 +221,21 @@ def self_test():
             server.server_close()
             thread.join(timeout=5)
     print("PASS: host HTTP fixture self-test", flush=True)
+    # Real local PTY transport and the exact CR CR LF format seen in QEMU.
+    local = pexpect.spawn("/bin/sh", ["-i"], encoding="utf-8", timeout=5)
+    try:
+        guest(local, "true", timeout=5)
+        try:
+            guest(local, "false", timeout=5)
+        except AssertionError as err:
+            require("guest exit 1" in str(err), str(err))
+        else:
+            raise AssertionError("guest transport missed nonzero exit")
+        local.sendline("printf '\\r\\r\\nTVG_TEST:1\\r\\n'")
+        local.expect(r"\r*\nTVG_TEST:1\r*\n", timeout=5)
+    finally:
+        local.close(force=True)
+    print("PASS: serial command transport and nonzero exit self-test", flush=True)
 
 def main():
     global image, package
@@ -224,3 +269,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
