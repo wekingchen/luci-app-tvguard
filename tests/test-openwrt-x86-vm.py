@@ -43,13 +43,18 @@ def ping(dst, expected=True):
     r = client("ping", "-c", "2", "-W", "2", dst, check=False)
     require((r.returncode == 0) == expected, r.stdout)
 
-def probe_http(expected=True):
+def probe_http(expected=True, *, execute=client, url=None):
     # QEMU slirp's host alias reaches the CI HTTP server via guest WAN.
-    r = client("curl", "--noproxy", "*", "--fail", "--max-time", "5",
-               f"http://10.0.2.2:{PORT}/probe.txt", check=False)
-    require((r.returncode == 0) == expected, r.stdout)
+    # Silence progress output, retain error messages and require exact body.
+    r = execute("curl", "--silent", "--show-error", "--noproxy", "*",
+                "--fail", "--max-time", "5",
+                url or f"http://10.0.2.2:{PORT}/probe.txt", check=False)
     if expected:
-        require(r.stdout.strip() == "tvguard-vm-probe", r.stdout)
+        require(r.returncode == 0 and r.stdout.strip() == "tvguard-vm-probe", r.stdout)
+    else:
+        # A real DROP must time out; HTTP/application errors are not proof of blocking.
+        require(r.returncode == 28, f"expected dropped probe timeout, got {r.returncode}: {r.stdout}")
+    print(f"PASS: HTTP probe {'allowed' if expected else 'blocked'}", flush=True)
 
 def configure_network():
     ip("link", "add", BR, "type", "bridge")
@@ -221,6 +226,7 @@ def self_test():
         try:
             with urlopen(f"http://127.0.0.1:{server.server_port}/probe.txt", timeout=5) as response:
                 require(response.read() == b"tvguard-vm-probe", "HTTP fixture integrity")
+            probe_http(execute=run, url=f"http://127.0.0.1:{server.server_port}/probe.txt")
         finally:
             server.shutdown()
             server.server_close()
