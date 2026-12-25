@@ -1,5 +1,5 @@
 #!/bin/sh
-# Explicit 120-second pairing window enabled by N1 administrator. RAM only.
+# Explicit 120-second pairing window enabled by the router administrator. RAM only.
 set -eu
 umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -18,7 +18,7 @@ case "${1:-status}" in
     printf '%s\n' "$expiry" > "$tmp"
     chmod 600 "$tmp"
     mv -f "$tmp" "$WINDOW"
-    echo "已开放120秒的一次性电视自动配对窗口。现在在电视按「自动配对 N1」。"
+    echo "已开放120秒的一次性电视自动配对窗口。现在在电视助手按「自动配对」。"
     ;;
   close)
     rm -f "$WINDOW"

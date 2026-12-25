@@ -45,9 +45,16 @@ def tvrequest(from_tv):
     return subprocess.check_output(cmd,text=True)
 try:
     driver.get(base+"/cgi-bin/luci/admin/services/tvguard/settings")
-    pwd=wait.until(EC.presence_of_element_located((By.NAME,"luci_password")))
+    # Bootstrap stages the login form in a hidden <section>, then LuCI moves
+    # it into a modal asynchronously. Interact only with the visible controls.
+    def visible(selector):
+        return next((e for e in driver.find_elements(By.CSS_SELECTOR,selector)
+                     if e.is_displayed() and e.is_enabled()),False)
+    pwd=wait.until(lambda d:visible("input[name=luci_password]"))
+    name=wait.until(lambda d:visible("input[name=luci_username]"))
+    name.clear(); name.send_keys("root")
     pwd.send_keys(os.environ["TVG_TEST_VM_PASSWORD"])
-    pwd.submit()
+    wait.until(lambda d:visible(".modal button.cbi-button-positive, form input[type=submit]")).click()
     wait.until(EC.presence_of_element_located((By.CSS_SELECTOR,"[data-tvg-agent-pair]")))
     waitfor("已关闭")
     open_window(False)
