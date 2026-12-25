@@ -34,38 +34,56 @@ root_path() {
     fi
 }
 
-copy_verified_if_absent() {
+# Each writer has a private, same-directory temporary file. In addition to
+# size, compare the complete bytes before publishing the copy. The subshell
+# owns cleanup even when a caller invokes the function in an if/|| context.
+copy_verified() (
     src="$1"
     dst="$2"
-    [ -f "$src" ] || return 0
-    [ ! -e "$dst" ] || return 0
-    tmp="${dst}.$"
-    cp "$src" "$tmp"
-    chmod 600 "$tmp"
-    src_size="$(wc -c < "$src" | tr -d ' ')"
-    dst_size="$(wc -c < "$tmp" | tr -d ' ')"
-    [ "$src_size" = "$dst_size" ] || {
-        rm -f "$tmp"
-        return 1
-    }
-    mv -f "$tmp" "$dst"
-}
+    policy="$3"
+    if [ "$policy" = absent ]; then
+        [ -f "$src" ] || exit 0
+        [ ! -e "$dst" ] || exit 0
+    else
+        [ -f "$src" ] || exit 1
+    fi
+    tmp="$(mktemp "${dst}.XXXXXX")" || exit 1
+    trap 'rm -f "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cp "$src" "$tmp" || exit 1
+    chmod 600 "$tmp" || exit 1
+    cmp -s "$src" "$tmp" || exit 1
+    if [ "$policy" = absent ]; then
+        # A live writer may have created this record after the first check.
+        # Publish by atomic hard link in the same directory; never clobber it.
+        ln -T "$tmp" "$dst" 2>/dev/null || { [ -e "$dst" ] || exit 1; }
+    else
+        mv -f "$tmp" "$dst" || exit 1
+    fi
+)
 
-copy_verified_replace() {
-    src="$1"
-    dst="$2"
-    [ -f "$src" ] || return 1
-    tmp="${dst}.$"
-    cp "$src" "$tmp"
-    chmod 600 "$tmp"
-    src_size="$(wc -c < "$src" | tr -d ' ')"
-    dst_size="$(wc -c < "$tmp" | tr -d ' ')"
-    [ "$src_size" = "$dst_size" ] || {
-        rm -f "$tmp"
-        return 1
-    }
-    mv -f "$tmp" "$dst"
-}
+copy_verified_if_absent() { copy_verified "$1" "$2" absent; }
+copy_verified_replace() { copy_verified "$1" "$2" replace; }
+
+# The daemon runs prepare/config-sync before acquiring tvguardctl's lock.
+# Portable restore and bind_device already hold that controller lock when
+# invoking backup/config-sync. A separate RAM-only writer lock avoids both
+# re-entrant deadlock and out-of-order publication by two storage scripts.
+# flock is enabled in stock OpenWrt BusyBox; the kernel releases this lock on
+# process exit. Never unlink the lock inode, even after abnormal termination.
+write_locked() (
+    lock="${VOLATILE_DIR}.writer.lock"
+    [ ! -L "$lock" ] || exit 1
+    mkdir -p "$(dirname "$lock")" || exit 1
+    exec 9>"$lock"
+    tries=0
+    until flock -n 9; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 10 ] || { echo "TVGuard: storage writer busy" >&2; exit 1; }
+        sleep 1
+    done
+    "$@"
+)
 
 mark_overlay_config() {
     mkdir -p "$(dirname "$CONFIG_OVERLAY_MARK")"
@@ -82,7 +100,7 @@ backup_config() {
         mark_overlay_config
         return 0
     fi
-    copy_verified_replace "$CONFIG_FILE" "$CONFIG_BACKUP"
+    copy_verified_replace "$CONFIG_FILE" "$CONFIG_BACKUP" || return 1
     mark_overlay_config
 }
 
@@ -90,7 +108,7 @@ restore_config() {
     is_persistent_ready || return 1
     [ -f "$CONFIG_BACKUP" ] || return 1
     mkdir -p "$(dirname "$CONFIG_FILE")"
-    copy_verified_replace "$CONFIG_BACKUP" "$CONFIG_FILE"
+    copy_verified_replace "$CONFIG_BACKUP" "$CONFIG_FILE" || return 1
     mark_overlay_config
 }
 
@@ -139,7 +157,7 @@ seed_volatile_from_legacy() {
     [ -z "$(ls -A "$VOLATILE_DIR" 2>/dev/null || :)" ] || return 0
     [ -d "$LEGACY_DIR" ] && [ ! -L "$LEGACY_DIR" ] || return 0
     for name in state events.log calibration-v3.csv calibration-v4.csv calibration-v5.csv learning-sessions.csv learning-last.txt; do
-        copy_verified_if_absent "$LEGACY_DIR/$name" "$VOLATILE_DIR/$name"
+        copy_verified_if_absent "$LEGACY_DIR/$name" "$VOLATILE_DIR/$name" || return 1
         case "$name" in
             events.log|calibration-v3.csv|calibration-v4.csv|calibration-v5.csv|learning-sessions.csv)
                 if [ -f "$VOLATILE_DIR/$name" ]; then
@@ -159,7 +177,7 @@ migrate_legacy_once() {
     }
 
     for name in state events.log calibration-v3.csv calibration-v4.csv calibration-v5.csv learning-sessions.csv learning-last.txt; do
-        copy_verified_if_absent "$LEGACY_DIR/$name" "$PERSIST_DIR/$name"
+        copy_verified_if_absent "$LEGACY_DIR/$name" "$PERSIST_DIR/$name" || return 1
     done
 
     : > "$MIGRATION_MARK"
@@ -268,7 +286,7 @@ merge_volatile() {
 
     # Runtime state in /var/run/tvguard.state remains authoritative within a
     # boot. Copy fallback state only when no durable state exists.
-    copy_verified_if_absent "$VOLATILE_DIR/state" "$PERSIST_DIR/state"
+    copy_verified_if_absent "$VOLATILE_DIR/state" "$PERSIST_DIR/state" || return 1
     rm -f "$VOLATILE_DIR/state" 2>/dev/null || :
     rmdir "$VOLATILE_DIR" 2>/dev/null || :
 }
@@ -295,12 +313,12 @@ status() {
 
 case "${1:-root}" in
     root) root_path ;;
-    prepare) prepare ;;
+    prepare) write_locked prepare ;;
     status) status ;;
     persistent-root) printf '%s\n' "$PERSIST_DIR" ;;
-    backup-config) backup_config ;;
-    restore-config) restore_config ;;
-    config-sync) config_sync ;;
+    backup-config) write_locked backup_config ;;
+    restore-config) write_locked restore_config ;;
+    config-sync) write_locked config_sync ;;
     config-backup-path) printf '%s\n' "$CONFIG_BACKUP" ;;
     *) exit 2 ;;
 esac

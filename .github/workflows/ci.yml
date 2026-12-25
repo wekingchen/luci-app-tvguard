@@ -16,6 +16,8 @@ jobs:
         run: python3 tests/test-nft-init-race.py
       - name: Check both platform Tunnel image-probe diagnostics
         run: python3 tests/test-tunnel-image-probe.py
+      - name: Exercise both platform data writer concurrency and copy safety
+        run: python3 tests/test-data-writer-race.py
       - name: Stage actual N1 profile for legacy regression
         run: cp -R profiles/n1/. .
       - name: Portable backup and cross-platform restore fixtures
