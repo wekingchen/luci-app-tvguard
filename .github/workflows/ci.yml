@@ -12,6 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Exercise x86 nft first-install concurrency and ownership gate
+        run: python3 tests/test-nft-init-race.py
       - name: Stage actual N1 profile for legacy regression
         run: cp -R profiles/n1/. .
       - name: Portable backup and cross-platform restore fixtures
