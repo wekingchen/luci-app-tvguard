@@ -60,7 +60,7 @@ public final class MainActivity extends Activity {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(32, 18, 32, 18);
         scroller.addView(panel);
-        addText(panel, "TVGuard 助手 · 0.3.7", 24, 0xFFFFFFFF);
+        addText(panel, "TVGuard 助手 · 0.3.8", 24, 0xFFFFFFFF);
         addText(panel, "Android 6 前台上下文 + UI / Accessibility 事件诊断版", 14, 0xFFB8C9D5);
         toggle = new Button(this);
         toggle.setAllCaps(false);
@@ -83,19 +83,19 @@ public final class MainActivity extends Activity {
         panel.addView(toggle);
         healthSummary = addText(panel, "采样状态：等待启动", 14, 0xFFB8C9D5);
 
-        addText(panel, "N1 联动 · 仅旁路观察，不改变实际计时", 16, 0xFFEAF4F9);
-        endpointDisplay = addText(panel, "N1 地址：" + BridgeClient.endpoint(this), 14, 0xFFB8C9D5);
+        addText(panel, "连接 TVGuard 路由器 · 配对前先在路由器开启 120 秒配对窗口", 16, 0xFFEAF4F9);
+        endpointDisplay = addText(panel, "接收端地址：" + BridgeClient.endpoint(this), 14, 0xFFB8C9D5);
 
         final Button changeAddress = new Button(this);
         styleActionButton(changeAddress);
-        changeAddress.setText("修改 N1 地址（遥控器数字键盘）");
+        changeAddress.setText("修改接收端地址（遥控器数字键盘）");
         changeAddress.setFocusable(true);
         changeAddress.setId(View.generateViewId());
         changeAddress.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 TvAddressEditor.show(MainActivity.this, new TvAddressEditor.Callback() {
                     @Override public void onSaved(String value) {
-                        endpointDisplay.setText("N1 地址：" + value);
+                        endpointDisplay.setText("接收端地址：" + value);
                         showSnapshot();
                     }
                 });
@@ -106,7 +106,7 @@ public final class MainActivity extends Activity {
 
         final Button autoPair = new Button(this);
         styleActionButton(autoPair);
-        autoPair.setText("自动配对 N1（无需输入密钥）");
+        autoPair.setText("自动配对接收端（无需输入密钥）");
                 autoPair.setFocusable(true);
         autoPair.setFocusableInTouchMode(true);
         autoPair.setId(View.generateViewId());
@@ -120,7 +120,7 @@ public final class MainActivity extends Activity {
                                 MonitorService.setEnabled(MainActivity.this, true)) {
                             startService(new Intent(MainActivity.this, MonitorService.class));
                         }
-                        bridgeStatus.setText("N1：" + message);
+                        bridgeStatus.setText("连接状态：" + message);
                     }
                 });
             }
@@ -160,7 +160,7 @@ public final class MainActivity extends Activity {
         remoteDebug = addText(panel, "遥控器：首次打开直接按确定进行自动配对", 13, 0xFFB8C9D5);
         details = addText(panel, "", 15, 0xFFEAF4F9);
         guidance = addText(panel, "", 14, 0xFFB8C9D5);
-        addText(panel, "开启后由系统恢复任务维持监测；仅向 N1 发送当前状态，无文件日志、数据库或离线队列。", 12, 0xFFB8C9D5);
+        addText(panel, "开启后由系统恢复任务维持监测；仅向配对的路由器发送当前状态，不在电视端计时，无文件日志、数据库或离线队列。", 12, 0xFFB8C9D5);
         addText(panel, "UI 结构观察不读取/上传文字内容，只统计结构并生成摘要；只有经过人工标注学习、稳定且无冲突的画像，才可辅助确认暂停免计时。", 12, 0xFFB8C9D5);
         addText(panel, "无障碍已授权但掉线时会由 JobScheduler 自动尝试重新绑定；若额外授予 WRITE_SECURE_SETTINGS，仅补回 TVGuard 自身条目并保留其他系统无障碍服务。", 12, 0xFFB8C9D5);
         setContentView(scroller);
@@ -245,7 +245,7 @@ public final class MainActivity extends Activity {
                 " · 系统恢复：" + (RecoveryScheduler.isScheduled(this) ? "已安排" : "未安排"));
         toggle.setText(enabled ? "停止监测" : "开始监测");
         long ack = BridgeClient.ackAt();
-        bridgeStatus.setText("N1：" + BridgeClient.state() +
+        bridgeStatus.setText("连接状态：" + BridgeClient.state() +
                 "  · 最近接收：" + (ack == 0 ? "尚无" : time(ack)));
         ForegroundActivityHistory.Event meaningful = state.recentNonLauncher;
         StringBuilder info = new StringBuilder();
@@ -281,15 +281,15 @@ public final class MainActivity extends Activity {
         info.append("\n");
         details.setText(info.toString());
         if ("usage_events".equals(state.foregroundSource)) {
-            guidance.setText("已取得 UsageEvents 前台上下文。助手不维护视频 App 白名单；播放/暂停仍由 N1 根据网络与时序证据统一学习。");
+            guidance.setText("已取得 UsageEvents 前台上下文。助手不维护视频 App 白名单；播放/暂停仍由路由器根据网络与时序证据统一学习。");
         } else if ("usage_stats".equals(state.foregroundSource)) {
-            guidance.setText("当前仅取得应用包名，Activity 未确认。N1 只会把它用于播放方向辅助，不会据此判定首页或暂停免计时。");
+            guidance.setText("当前仅取得应用包名，Activity 未确认。路由器只会把它用于播放方向辅助，不会据此判定首页或暂停免计时。");
         } else if (!access) {
             guidance.setText("系统权限判断为 " + accessState + "。可在方便连接 ADB 时执行：\n"
                     + "adb shell appops set com.tvguard.agent GET_USAGE_STATS allow\n"
-                    + "未确认权限期间 N1 仍会保守计时。");
+                    + "未确认权限期间路由器仍会保守计时。");
         } else {
-            guidance.setText("Agent 在线，但当前没有可靠前台上下文。诊断会随心跳上报 N1，不写电视本地日志。");
+            guidance.setText("Agent 在线，但当前没有可靠前台上下文。诊断会随心跳上报路由器，不写电视本地日志。");
         }
     }
 

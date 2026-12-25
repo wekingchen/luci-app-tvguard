@@ -40,7 +40,7 @@ final class TvAddressEditor {
         layout.addView(preview);
 
         final TextView instructions = new TextView(activity);
-        instructions.setText("用遥控器方向键选择数字并按确定；不需要输入法。");
+        instructions.setText("填写运行 TVGuard 的路由器地址，不是电视 IP。用方向键选数字，按确定输入。");
         instructions.setTextSize(12);
         instructions.setTextColor(0xFFE1E7EC);
         instructions.setPadding(2, 0, 2, 4);
@@ -72,7 +72,7 @@ final class TvAddressEditor {
                     } else if (address.length() < 15) {
                         address.append(symbol);
                     }
-                    preview.setText(address.length() == 0 ? "（请输入 N1 IPv4）" :
+                    preview.setText(address.length() == 0 ? "（请输入路由器的局域网 IPv4）" :
                             address.toString());
                 }
             });
@@ -86,7 +86,7 @@ final class TvAddressEditor {
             if (focusButton == null) focusButton = button;
         }
         final AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle("修改 N1 地址")
+                .setTitle("修改接收端地址")
                 .setView(layout)
                 .setPositiveButton("保存地址", null)
                 .setNegativeButton("取消", null)
