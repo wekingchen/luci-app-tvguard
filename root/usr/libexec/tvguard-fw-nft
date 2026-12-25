@@ -139,7 +139,30 @@ rebuild() {
         [ "$STATE" = absent ] || printf 'delete table ip %s\n' "$TABLE"
         printf 'create table ip %s\n' "$TABLE"
         emit_schema "$IP" "$IFACE" "$VERDICT" "$REPLY"
-    } | "$NFT" -f -
+    } | LC_ALL=C "$NFT" -f -
+}
+# During first install, the firewall reload include and the core's init sync
+# can both observe an absent table before one atomic create wins. Never turn
+# create into an unguarded add/delete or overwrite a foreign table. Accept a
+# losing initial create ONLY when a read-only recheck proves that an identical
+# canonical table (same TV, gate and reply counters) already exists.
+rebuild_or_equivalent() {
+    if rebuild_error="$(rebuild 2>&1)"; then
+        return 0
+    fi
+    if [ "$STATE" = absent ]; then
+        case "$rebuild_error" in
+            *"File exists"*)
+                if read_owned && same_scope && [ "$OLD_REPLY" = "$REPLY" ] &&
+                   { { [ "$STATE" = allowed ] && [ "$VERDICT" = return ]; } ||
+                     { [ "$STATE" = blocked ] && [ "$VERDICT" = drop ]; }; }; then
+                    return 0
+                fi
+                ;;
+        esac
+    fi
+    printf '%s\n' "$rebuild_error" >&2
+    return 1
 }
 change_gate() {
     {
@@ -223,7 +246,7 @@ case "$cmd" in
                 [ "$(uci -q get tvguard.main.allow_enforcement || echo 0)" = 0 ] ||
                     die "disable enforcement and authorization before changing TV scope"
             fi
-            rebuild || die "nft isolated table initialization failed"
+            rebuild_or_equivalent || die "nft isolated table initialization failed"
         else
             if { [ "$STATE" = blocked ] && [ "$VERDICT" = return ]; } ||
                { [ "$STATE" = allowed ] && [ "$VERDICT" = drop ]; }; then

@@ -27,14 +27,14 @@ import xml.etree.ElementTree as ET
 root=ET.parse('/tmp/tvguard-initial.xml').getroot()
 focused = [n.attrib.get('text','') for n in root.iter('node')
            if n.attrib.get('focused') == 'true']
-assert any('自动配对 N1' in t for t in focused), focused
+assert any('自动配对接收端' in t for t in focused), focused
 PY
 echo "[smoke] one-tap pairing preselected PASS"
 adb shell input keyevent 23
 sleep 3
 adb shell uiautomator dump /sdcard/tvguard-window.xml >/dev/null
 adb exec-out cat /sdcard/tvguard-window.xml > /tmp/tvguard-after-ok.xml
-grep -q 'N1：' /tmp/tvguard-after-ok.xml
+grep -q '连接状态：' /tmp/tvguard-after-ok.xml
 echo "[smoke] one-tap pairing action without TV keyboard PASS"
 
 # Verify numeric keypad using a direct UI click in the touch emulator.
@@ -44,7 +44,7 @@ import re
 import xml.etree.ElementTree as ET
 root=ET.parse('/tmp/tvguard-after-ok.xml').getroot()
 for n in root.iter('node'):
-    if n.attrib.get('text','').startswith('修改 N1 地址'):
+    if n.attrib.get('text','').startswith('修改接收端地址'):
         bounds=list(map(int,re.findall(r'\d+',n.attrib.get('bounds',''))))
         if len(bounds)==4:
             print((bounds[0]+bounds[2])//2, (bounds[1]+bounds[3])//2)
@@ -56,6 +56,7 @@ adb shell input tap $coords
 sleep 1
 adb shell uiautomator dump /sdcard/tvguard-window.xml >/dev/null
 adb exec-out cat /sdcard/tvguard-window.xml > /tmp/tvguard-address-dialog.xml
+grep -q '修改接收端地址' /tmp/tvguard-address-dialog.xml
 if ! grep -q '清空' /tmp/tvguard-address-dialog.xml; then
   echo "[smoke] numeric IPv4 keypad not visible"
   head -c 4500 /tmp/tvguard-address-dialog.xml || :
@@ -158,7 +159,7 @@ fi
 echo "[smoke] foreground usage event PASS"
 # The pairing control is intentionally offscreen after scrolling to UsageStats.
 # Its presence and initial OK handling were confirmed before this step.
-echo "[smoke] N1 pairing UI PASS (verified before scrolling)"
+echo "[smoke] receiver pairing UI PASS (verified before scrolling)"
 
 # Reproduce real MiTV flow: Settings (stand-in for other app) -> HOME ->
 # reopen Agent. The last non-launcher must remain Settings, not the home app.

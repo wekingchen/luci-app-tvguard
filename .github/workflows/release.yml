@@ -39,7 +39,7 @@ jobs:
             jq -e --arg sha "$sha" '.head_sha == $sha and .head_branch == "main" and .event == "push" and .conclusion == "success" and .path == ".github/workflows/ci.yml"' >/dev/null
           echo "id=$id" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - name: Download exact tested packages and original signed Agent
+      - name: Download and recheck exact tested IPKs, offline kit and signed Agent
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ steps.gate.outputs.id }}
@@ -47,18 +47,31 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          gh run download "$RUN_ID" -n tvguard-n1-v018-r1 -D dist
-          gh run download "$RUN_ID" -n tvguard-x86-v018-r1 -D dist
-          tar -xOzf dist/TVGuard-N1-v018-r1.tar.gz tvguard-n1-v018-r1/luci-app-tvguard_0.1.18-1_all.ipk > dist/luci-app-tvguard_0.1.18-1_all.ipk
-          tar -xOzf dist/TVGuard-N1-v018-r1.tar.gz tvguard-n1-v018-r1/candidate.sha256 > dist/candidate.sha256
+          gh run download "$RUN_ID" -n tvguard-n1-v018-r2 -D dist
+          gh run download "$RUN_ID" -n tvguard-x86-v018-r2 -D dist
+          tar -xOzf dist/TVGuard-N1-v018-r2.tar.gz tvguard-n1-v018-r2/luci-app-tvguard_0.1.18-2_all.ipk > dist/luci-app-tvguard_0.1.18-2_all.ipk
+          tar -xOzf dist/TVGuard-N1-v018-r2.tar.gz tvguard-n1-v018-r2/candidate.sha256 > dist/candidate.sha256
           (cd dist && sha256sum -c candidate.sha256)
-          python3 scripts/verify-ipk.py dist/luci-app-tvguard_0.1.18-1_all.ipk 0.1.18 1
-          python3 tests/verify-n1-binding.py dist/luci-app-tvguard_0.1.18-1_all.ipk
-          python3 tests/verify-x86-ipk.py dist/luci-app-tvguard_0.1.18-1_x86_64.ipk
-          # Agent source is unchanged; publish the exact original signed binary.
-          gh release download v0.1.16 -p tvguard-agent_0.3.7-release-signed.apk -D dist
-          (cd dist; echo '668c5f45d3f4c90cb5e35af20840cb33eaaedd487565dd2ab1ac85300f87cc4a  tvguard-agent_0.3.7-release-signed.apk' | sha256sum -c -)
-          (cd dist; sha256sum luci-app-tvguard_*.ipk TVGuard-N1-v018-r1.tar.gz tvguard-agent_0.3.7-release-signed.apk > SHA256SUMS)
+          python3 scripts/verify-ipk.py dist/luci-app-tvguard_0.1.18-2_all.ipk 0.1.18 2
+          python3 tests/verify-n1-binding.py dist/luci-app-tvguard_0.1.18-2_all.ipk
+          python3 tests/verify-x86-ipk.py dist/luci-app-tvguard_0.1.18-2_x86_64.ipk
+          # Download the exact signed binary tested by the same main CI run.
+          # Never run APK bytes or load router secrets on the publishing job.
+          gh run download "$RUN_ID" -n tvguard-agent-0.3.8-release-signed-apk -D "$RUNNER_TEMP/agent"
+          cp "$RUNNER_TEMP/agent/app-release.apk" dist/tvguard-agent_0.3.8-release-signed.apk
+          APK=dist/tvguard-agent_0.3.8-release-signed.apk
+          SDKMAN="$(find "$ANDROID_HOME" -type f -name apkanalyzer -print -quit)"
+          test -x "$SDKMAN"
+          test "$("$SDKMAN" manifest application-id "$APK")" = com.tvguard.agent
+          test "$("$SDKMAN" manifest version-code "$APK")" = 21
+          test "$("$SDKMAN" manifest version-name "$APK")" = 0.3.8
+          test "$("$SDKMAN" manifest min-sdk "$APK")" = 23
+          SIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -x "$SIGNER"
+          "$SIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/agent-cert.txt"
+          test "$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/agent-cert.txt" | tr '[:upper:]' '[:lower:]')" = f4c300999b1bb3f04f4f80a630ebd5273dd268810a35b25b6c4c60a63cf376fa
+          tar -xOzf dist/TVGuard-N1-v018-r2.tar.gz tvguard-n1-v018-r2/luci-app-tvguard_0.1.16-27_all.ipk | sha256sum | grep -qx '77642bd8b1dccd4a6b0339cde583389a2f47fa754334ca5753a8bd24dcbc672a  -'
+          (cd dist; sha256sum luci-app-tvguard_*.ipk TVGuard-N1-v018-r2.tar.gz tvguard-agent_0.3.8-release-signed.apk > SHA256SUMS)
       - name: Publish dual-platform prerelease without altering r27
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,31 +82,20 @@ jobs:
           test "$(cat RELEASE_VERSION)" = 0.1.18
           test "$(git rev-parse HEAD)" = "$TESTED_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$TESTED_SHA"
-          TAG=v0.1.18-r1
+          TAG=v0.1.18-r2
+          # A pre-existing tag must resolve to the same tested commit, even if
+          # there is no Release object yet. Never move a tag or replace assets.
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')"
+          if grep -Fxq "refs/tags/$TAG" <<<"$tags"; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$TESTED_SHA"
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             # An already published build is immutable; never overwrite assets.
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$TESTED_SHA"
             mkdir -p "$RUNNER_TEMP/published"
-            gh release download "$TAG" -p SHA256SUMS -D "$RUNNER_TEMP/published"
+            gh release download "$TAG" -D "$RUNNER_TEMP/published"
+            (cd "$RUNNER_TEMP/published"; sha256sum --strict -c SHA256SUMS)
             cmp dist/SHA256SUMS "$RUNNER_TEMP/published/SHA256SUMS"
           else
-            gh release create "$TAG" dist/luci-app-tvguard_0.1.18-1_all.ipk dist/luci-app-tvguard_0.1.18-1_x86_64.ipk dist/TVGuard-N1-v018-r1.tar.gz dist/tvguard-agent_0.3.7-release-signed.apk dist/SHA256SUMS --target "$TESTED_SHA" --prerelease --title 'TVGuard v0.1.18-r1 · N1 / x86_64 候选版' --notes-file docs/PORTABLE_BACKUP.md
+            gh release create "$TAG" dist/luci-app-tvguard_0.1.18-2_all.ipk dist/luci-app-tvguard_0.1.18-2_x86_64.ipk dist/TVGuard-N1-v018-r2.tar.gz dist/tvguard-agent_0.3.8-release-signed.apk dist/SHA256SUMS --target "$TESTED_SHA" --prerelease --title 'TVGuard v0.1.18-r2 · N1 / x86_64 候选版' --notes-file docs/RELEASE_0.1.18-r2.md
           fi
-      - name: Remove only fully merged temporary device-binding branches
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          for branch in feat/v018-portable-backup; do
-            encoded="${branch//\//%2F}"
-            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$encoded" >/dev/null 2>&1; then
-              echo "$branch already absent"
-              continue
-            fi
-            status="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...${encoded}" --jq .status)"
-            case "$status" in
-              behind|identical) gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$encoded"; echo "Removed $branch";;
-              *) echo "Preserving $branch (not fully merged: $status)";;
-            esac
-          done

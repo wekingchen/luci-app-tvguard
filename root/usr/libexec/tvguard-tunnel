@@ -49,9 +49,19 @@ require_image() {
     docker image inspect "$IMAGE" >/dev/null 2>&1 ||
         die "本机没有 cloudflare/cloudflared:latest 镜像，未自动下载"
     # 官方 --token-file 参数要求 cloudflared >=2025.4.0
-    ver="$(docker run --rm --network none "$IMAGE" --version 2>/dev/null |
-        sed -n 's/.*version \([0-9][0-9]*\)\.\([0-9][0-9]*\)\..*/\1 \2/p' | head -n 1)"
-    [ -n "$ver" ] || die "无法读取 cloudflared 版本"
+    # Preserve Docker's exit status before parsing version output. Raw stderr
+    # stays private; only fixed diagnostic categories are returned to LuCI.
+    if ! probe="$(docker run --rm --network none "$IMAGE" --version 2>&1)"; then
+        case "$probe" in
+            *"failed to mount"*overlay*|*"not supported as upperdir"*)
+                die "Docker 无法挂载镜像文件系统（OverlayFS），请检查 Docker 数据目录所在文件系统。终端运行 docker run --rm --network none cloudflare/cloudflared:latest --version 可查看实际错误（无须 Token）" ;;
+            *)
+                die "Docker 无法启动 cloudflared 版本探测容器。终端运行 docker run --rm --network none cloudflare/cloudflared:latest --version 可查看实际错误（无须 Token）" ;;
+        esac
+    fi
+    ver="$(printf '%s\n' "$probe" |
+        sed -n 's/^cloudflared version \([0-9][0-9]*\)\.\([0-9][0-9]*\)\..*/\1 \2/p' | head -n 1)"
+    [ -n "$ver" ] || die "cloudflared 版本探测已运行，但输出格式无法识别。请在终端运行 docker run --rm --network none cloudflare/cloudflared:latest --version 检查"
     printf '%s\n' "$ver" | awk '{ if ($1 > 2025 || ($1 == 2025 && $2 >= 4)) exit 0; exit 1 }' ||
         die "cloudflared 低于 2025.4.0，不支持 --token-file"
 }

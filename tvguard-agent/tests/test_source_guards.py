@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Cheap source-level guardrails; device tests are still mandatory."""
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -35,8 +36,8 @@ assert "startForeground(" not in service
 assert "stopForeground(" not in service
 assert "static boolean isRunning()" in service
 gradle = (root / "app/build.gradle").read_text()
-assert "versionCode 20" in gradle
-assert "versionName '0.3.7'" in gradle
+assert "versionCode 21" in gradle
+assert "versionName '0.3.8'" in gradle
 
 main_activity = (src / "java/com/tvguard/agent/MainActivity.java").read_text()
 assert "不维护视频 App 白名单" in main_activity
@@ -76,7 +77,7 @@ assert "SharedPreferences.Editor" in service
 assert "editor.commit()" in service
 main_activity = (src / "java/com/tvguard/agent/MainActivity.java").read_text()
 editor = (src / "java/com/tvguard/agent/TvAddressEditor.java").read_text()
-assert "TVGuard 助手 · 0.3.7" in main_activity
+assert "TVGuard 助手 · 0.3.8" in main_activity
 gradle = (root / "app/build.gradle").read_text()
 assert "targetSdk 23" in gradle
 assert "disable 'ExpiredTargetSdkVersion'" in gradle
@@ -118,6 +119,10 @@ assert "startService(new Intent(this, MonitorService.class))" in recovery_job
 assert "192.168.101.99" in bridge_client
 assert "PAIR1" in bridge_client
 assert "TOKEN1|" in bridge_client
+# Historical device names must not leak into runtime strings. TOKEN1 is a wire token.
+for java in (src / "java/com/tvguard/agent").glob("*.java"):
+    for literal in re.findall(r'"(?:\\.|[^"\\\n])*"', java.read_text()):
+        assert not re.search(r"(?<![A-Za-z0-9_])N1(?![A-Za-z0-9_])", literal), (java, literal)
 protocol = (src / "java/com/tvguard/agent/BridgeProtocol.java").read_text()
 assert '"TVG2|"' in protocol
 assert '"TVG3|"' in protocol

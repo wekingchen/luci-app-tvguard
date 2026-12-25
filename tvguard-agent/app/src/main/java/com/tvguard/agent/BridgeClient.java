@@ -41,7 +41,7 @@ final class BridgeClient {
         void onResult(boolean success, String message);
     }
 
-    // Changing N1 address also clears the old secret to avoid accidentally
+    // Changing the receiver address also clears the old secret to avoid accidentally
     // sending a token to a different host; only writes on explicit user click.
     static boolean saveAddress(Context ctx, String endpoint) {
         if (!BridgeProtocol.validEndpoint(endpoint)) return false;
@@ -50,24 +50,24 @@ final class BridgeClient {
         if (cleaned.equals(old)) return true;
         boolean saved = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
                 .putString("endpoint", cleaned).remove("token").commit();
-        if (saved) { state = "N1 地址已更改，请重新自动配对"; ackAt = 0; }
+        if (saved) { state = "接收端地址已更改，请在新路由器开启配对窗口后重新配对"; ackAt = 0; }
         return saved;
     }
 
-    // Optional one-tap bootstrap. The N1 administrator must explicitly open
+    // Optional one-tap bootstrap. The router administrator must explicitly open
     // a 120s one-use window. Pairing key is NEVER embedded in APK.
     // Network work runs outside Android UI thread, with strict timeouts.
     static void autoPair(final Activity activity, final PairingCallback callback) {
         final String address = endpoint(activity);
         if (!BridgeProtocol.validEndpoint(address)) {
-            callback.onResult(false, "N1 地址无效，请先修改地址");
+            callback.onResult(false, "接收端地址无效，请先修改地址");
             return;
         }
-        state = "正在请求 N1 配对";
+        state = "正在请求配对";
         Thread thread = new Thread(new Runnable() {
             @Override public void run() {
                 boolean ok = false;
-                String message = "无法配对，请确认 N1 已开启120秒配对窗口";
+                String message = "接收端未返回有效配对信息，请检查 TVGuard 接口地址";
                 HttpURLConnection connection = null;
                 try {
                     connection = (HttpURLConnection) new URL(address)
@@ -99,15 +99,15 @@ final class BridgeClient {
                             String received = response.substring(7);
                             if (BridgeProtocol.validKey(received)) {
                                 ok = savePair(activity, address, received);
-                                message = ok ? "配对成功！监测开启后自动连接 N1" :
+                                message = ok ? "配对成功，正在等待首次上报" :
                                         "配对成功但无法保存配置";
                             }
                         }
                     } else {
-                        message = "N1 未开放配对窗口（HTTP " + status + "）";
+                        message = PairingFeedback.httpError(status);
                     }
                 } catch (Exception ignored) {
-                    message = "无法连接 N1，请检查 N1 IP、网络与 CGI";
+                    message = "无法完成配对请求，请检查路由器地址和局域网连接";
                 } finally {
                     if (connection != null) connection.disconnect();
                 }
@@ -210,13 +210,13 @@ final class BridgeClient {
             }
             int code = conn.getResponseCode();
             if (code == 200) {
-                state = "N1 已接收";
+                state = "接收端已接收";
                 ackAt = System.currentTimeMillis();
             } else {
-                state = "N1 拒绝（HTTP " + code + "）";
+                state = "上报被拒绝（HTTP " + code + "）";
             }
         } catch (Exception ignored) {
-            state = "N1 暂不可达（未缓存数据）";
+            state = "接收端暂不可达（未缓存数据）";
         } finally {
             if (conn != null) conn.disconnect();
         }

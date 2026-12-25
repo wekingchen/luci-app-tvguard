@@ -1,0 +1,40 @@
+#!/bin/sh
+# LuCI read RPC: fixed non-sensitive fields only; no action or key retrieval.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+[ "$#" -eq 0 ] || exit 2
+pair=/usr/libexec/tvguard-agent-bridge-pair
+devtool=/usr/libexec/tvguard-device
+# An unhealthy receiver must still allow an administrator to close an old window.
+left=0
+if [ -x "$pair" ]; then
+    left=$("$pair" status 2>/dev/null | sed -n 's/^remaining_seconds=//p')
+    case "$left" in ''|*[!0-9]*) left=0;; esac
+    [ "$left" -le 120 ] 2>/dev/null || left=0
+fi
+out() { printf '%s %s %s\n' "$left" "$1" "${2:--}"; exit 0; }
+[ -x "$pair" ] && [ -x "$devtool" ] && [ -x /www/cgi-bin/tvguard-agent ] || out service
+/etc/init.d/uhttpd running >/dev/null 2>&1 || out service
+home=$(uci -q get uhttpd.main.home || :)
+prefix=$(uci -q get uhttpd.main.cgi_prefix || :)
+[ "${home:-/www}" = /www ] && [ "${prefix:-/cgi-bin}" = /cgi-bin ] || out service
+data=$(/usr/libexec/tvguard-data status 2>/dev/null) || out storage
+case "$data" in persistent\|/*\|mounted) ;; *) out storage;; esac
+persist=${data#persistent|}; persist=${persist%|mounted}
+actual=$(cd -P /etc/tvguard 2>/dev/null && pwd -P) || out storage
+target=$(cd -P "$persist" 2>/dev/null && pwd -P) || out storage
+[ "$actual" = "$target" ] || out storage
+key=/etc/tvguard/agent-bridge.key
+[ -f "$key" ] && [ ! -L "$key" ] && [ -r "$key" ] || out key
+awk 'NR==1 && length($0)==32 && $0 !~ /[^0-9a-f]/ {ok=1} END{exit !(NR==1 && ok)}' "$key" >/dev/null 2>&1 || out key
+dev=$(uci -q get tvguard.main.interface) || out binding
+ip=$("$devtool" current 2>/dev/null) || out binding
+# current in fixed-IP mode only checks syntax. Also verify direct, non-gateway
+# route on the selected interface, CGI authorization, and a known LAN neighbor.
+"$devtool" check "$dev" ip "$ip" >/dev/null 2>&1 || out binding
+"$devtool" authorize "$ip" >/dev/null 2>&1 || out binding
+ip -4 neigh show dev "$dev" 2>/dev/null | awk -v target="$ip" '
+    $1==target && $NF~/^(REACHABLE|DELAY|PROBE|PERMANENT|STALE)$/ && / lladdr /{n++}
+    END{exit n!=1}' || out binding
+out ready "$ip"
