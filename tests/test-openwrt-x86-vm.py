@@ -181,7 +181,8 @@ def boot(log):
             "-netdev", f"tap,id=lan,ifname={TAP},script=no,downscript=no",
             "-device", "e1000,netdev=lan,mac=02:11:22:33:44:01",
             "-netdev", "user,id=wan", "-device", "e1000,netdev=wan,mac=02:11:22:33:44:02",
-            "-display", "none", "-serial", "stdio", "-monitor", "none"]
+            "-display", "none", "-chardev", "stdio,id=tvgserial,signal=off",
+            "-serial", "chardev:tvgserial", "-monitor", "none"]
     vm = pexpect.spawn("qemu-system-x86_64", args, encoding="utf-8", codec_errors="replace", timeout=90)
     vm.logfile_read = log
     return vm
