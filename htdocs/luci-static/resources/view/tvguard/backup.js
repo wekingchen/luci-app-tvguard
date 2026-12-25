@@ -39,7 +39,13 @@ return view.extend({
         }
         // The backend uses one transfer ticket. Starting another transfer invalidates the old preview.
         var exportMsg = live(), importMsg = live(), undoMsg = live();
-        function clearPreview() { preview = null; importMsg.textContent = ''; sync(); }
+        var warningMsg = E('p', { 'class':'tvg-backup-warning', role:'status', 'aria-live':'polite' }, '');
+        var omitted = {
+            learning:'注意：文件有完整的迁移范围，但本次仅恢复学习记录，观看历史、设置、配对和通知内容均不导入。若需迁移设置，请切换恢复范围并重新检查。',
+            keys:'注意：文件中的配对与通知内容本次不导入。若需恢复 Bark 或配对，请勾选并重新检查。',
+            none:''
+        };
+        function clearPreview() { preview = null; importMsg.textContent = ''; warningMsg.textContent = ''; sync(); }
         function settings(prefix, verb) {
             var id = 'tvg-backup-' + prefix;
             var mode = gate(E('select', { id:id+'-mode', 'class':'tvg-field', 'aria-describedby':id+'-mode-help' }, [
@@ -53,7 +59,8 @@ return view.extend({
             function describe() {
                 modeHelp.textContent = { learning:'仅转移学习记录，不包含设置或凭据。', portable:'转移学习记录、观看历史和时间设置；保留本机网络绑定。', local:'仅限同一安装标识，不能用于跨设备迁移。' }[mode.value];
                 hint.textContent = keys.checked ? '备份未加密，只在可信设备间传输，不要分享。' :
-                    (mode.value === 'learning' ? '切换到跨设备迁移或本机恢复后可选。' : '默认不包含凭据；隧道令牌和浏览器 Cookie 不会被复制。');
+                    (mode.value === 'learning' ? '切换到跨设备迁移或本机恢复后可选。' :
+                        (prefix === 'import' ? '不勾选则不会恢复 Bark 推送 ID 或已有配对授权。' : '默认不导出 Bark 推送 ID 或配对授权；隧道令牌和浏览器 Cookie 不会被复制。'));
             }
             function changed() { describe(); if (prefix === 'import') clearPreview(); else { exportMsg.textContent = ''; sync(); } }
             mode.addEventListener('change', function() { keys.checked = false; changed(); });
@@ -85,7 +92,7 @@ return view.extend({
         },exportMsg);
         var inspectBtn = action('检查备份',async function() {
             clearPreview();
-            var f=file.files[0];
+            var f=file.files[0], mode=into.mode.value, keys=into.secret();
             if (!f || !f.size || f.size>MAX) throw new Error('请选择不超过 4 MiB 的 .tvgb 文件');
             var data=new Uint8Array(await f.arrayBuffer()), id=await call(['begin']);
             try {
@@ -93,17 +100,26 @@ return view.extend({
                     importMsg.textContent='正在检查：'+Math.floor(off*100/data.length)+'%';
                     await call(['append',id,String(off),b64(data.subarray(off,off+CHUNK))]);
                 }
-                var result=await call(['inspect',id]), p=result.indexOf(' '), hash=result.slice(0,p);
-                if (p<0 || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('校验失败');
-                preview={id:id,hash:hash,file:f,mode:into.mode.value,keys:into.secret()};
-                importMsg.textContent='检查通过，请核对备份摘要：\n'+result.slice(p+1).split('；').join('\n');
+                var result=await call(['inspect',id,mode,keys]);
+                var reviewed=/^([a-f0-9]{64}) (none|learning|keys) (.+)$/.exec(result);
+                if (!reviewed) throw new Error('无法确认恢复范围，请刷新页面或核对 TVGuard 版本后重试');
+                if (file.files[0]!==f || into.mode.value!==mode || into.secret()!==keys) throw new Error('文件或恢复范围已改变，请重新检查');
+                preview={id:id,hash:reviewed[1],warning:reviewed[2],file:f,mode:mode,keys:keys};
+                warningMsg.textContent=omitted[preview.warning];
+                importMsg.textContent='检查通过，请核对文件内容与本次恢复范围：\n'+reviewed[3].split('；').filter(function(line) { return line.indexOf('注意：')!==0; }).join('\n');
             } catch(e) { await call(['clear',id]).catch(function(){}); throw e; }
         },importMsg,function() { return !file.files || !file.files[0]; });
+        function previewInvalid() { return !preview || preview.file!==file.files[0] || preview.mode!==into.mode.value || preview.keys!==into.secret(); }
         var applyBtn = action('确认恢复',async function() {
-            if (!window.confirm('覆盖所选记录，关闭正式控制和授权，并保存本机回滚快照？')) return;
-            var checked=preview; preview=null;
-            importMsg.textContent=await call(['apply',checked.id,checked.hash,into.mode.value,into.secret()]);
-        },importMsg,function() { return !preview || preview.file!==file.files[0] || preview.mode!==into.mode.value || preview.keys!==into.secret(); },true);
+            var checked=preview;
+            var skipped={learning:'你选择仅恢复学习记录。备份中的观看历史、设置、配对和通知内容均不会导入。',keys:'备份中的配对与通知内容本次不导入。',none:''}[checked.warning];
+            // An intentionally narrow restore requires an explicit, scope-specific
+            // confirmation, never an automatic expansion to restore credentials.
+            if (!window.confirm((skipped ? skipped+'\n\n仍然继续？\n' : '')+'覆盖所选记录，关闭正式控制及其启用许可，并保存本机回滚快照？')) return;
+            if (previewInvalid() || preview!==checked) throw new Error('文件或恢复范围已改变，请重新检查');
+            preview=null; warningMsg.textContent='';
+            importMsg.textContent=await call(['apply',checked.id,checked.hash,checked.mode,checked.keys,checked.warning==='none'?'normal':'narrow']);
+        },importMsg,previewInvalid,true);
         var undoBtn = action('恢复导入前快照',async function() {
             if (!window.confirm('确定撤销最近一次导入？之后新增的记录将被替换。')) return;
             clearPreview(); undoMsg.textContent=await call(['undo']);
@@ -111,7 +127,7 @@ return view.extend({
         sync();
         var ready = /^(?:[^·\n]+\s*·\s*)?持久存储就绪$/.test(status);
         return el('div','tvg-console tvg-backup',[
-            E('link',{rel:'stylesheet',href:L.resource('view/tvguard/panel.css')+'?v=backup-layout-3'}),
+            E('link',{rel:'stylesheet',href:L.resource('view/tvguard/panel.css')+'?v=backup-layout-4'}),
             el('div','tvg-header',[
                 E('div',{},[heading('tvg-page-heading','1','TV Guard · 备份与恢复'),el('p','tvg-intro','换设备时，旧机导出，新机检查后恢复。')]),
                 el('span','tvg-pill '+(ready?'is-good':'is-warn'),ready?'持久存储已就绪':'存储状态待确认')
@@ -119,10 +135,10 @@ return view.extend({
             el('div','tvg-layout',[
                 el('section','tvg-card',[header('导出备份','在旧设备选择要保留的内容。'),out.node,
                     el('div','tvg-controls',[exportBtn]),exportMsg]),
-                el('section','tvg-card',[header('导入恢复','在新设备检查文件，核对摘要后再确认写入。'),
+                el('section','tvg-card',[header('导入恢复','迁移整套设置请选跨设备迁移，核对文件内容和本次恢复范围后再确认。'),
                     el('div','tvg-backup-file-row',[E('label',{ 'for':'tvg-backup-file','class':'tvg-backup-label' },'备份文件'),file,
                     E('p',{ id:'tvg-file-hint','class':'tvg-caption' },'.tvgb 格式，最大 4 MiB。')]),into.node,
-                    el('div','tvg-controls',[inspectBtn]),importMsg,
+                    el('div','tvg-controls',[inspectBtn]),warningMsg,importMsg,
                     el('div','tvg-backup-apply',[caption('保留本机 IP、接口和绑定。恢复后正式控制关闭；迁移的 Bark 通知需手动启用。'),applyBtn])])
             ]),
             el('details','tvg-details tvg-backup-undo',[E('summary',{},'撤销最近一次导入'),caption('用本机快照回到导入前。此后新增的记录不会保留，正式控制仍保持关闭。'),

@@ -23,8 +23,10 @@ function renderView(source, platform) {
     }
     const view = { extend:o => o };
     const rpc = { async exec(tool, args) {
-        window.calls.push(args); const replies = { status:platform+' · 持久存储就绪',begin:'a'.repeat(32),append:'',
-          inspect:'1'.repeat(64)+' 来源：'+platform+'；学习文件：3；含凭据：是', apply:'已恢复', undo:'已撤销' };
+        window.calls.push(args);
+        const warning=args[2]==='learning'?'learning':args[3]==='plain'?'keys':'none';
+        const replies = { status:platform+' · 持久存储就绪',begin:'a'.repeat(32),append:'',
+          inspect:'1'.repeat(64)+' '+warning+' 来源：'+platform+'；文件包含：学习文件 3、Bark 推送 ID 2 个；本次恢复（'+args[2]+'）：Bark 推送 ID '+(warning==='none'?2:0)+' 个', apply:'已恢复', undo:'已撤销' };
         return { code:Object.hasOwn(replies,args[0]) ? 0 : 1, stdout:replies[args[0]] || '' };
     }};
     const page = new Function('view','fs','ui','E','L',source)(view,rpc,{},E,{resource:()=>'http://tvg.test/panel.css'});
@@ -91,7 +93,8 @@ def run(browser, width, scheme, args):
     page.locator('#tvg-backup-file').set_input_files({'name':'synthetic.tvgb','mimeType':'application/octet-stream','buffer':b'test'})
     assert inspect.is_enabled() and apply.is_disabled()
     inspect.click();page.wait_for_function("!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='确认恢复').disabled")
-    assert '检查通过' in page.locator('[role=status]').nth(1).inner_text()
+    assert '检查通过' in cards.nth(1).locator('.tvg-message').inner_text()
+    assert page.locator('.tvg-backup-warning').is_hidden()
     if args.screenshots and width == 1280:
         Path(args.screenshots).mkdir(parents=True,exist_ok=True)
         page.locator('body').click(position={'x':2,'y':2})
@@ -99,8 +102,19 @@ def run(browser, width, scheme, args):
     page.once('dialog',lambda d:d.dismiss());apply.click();assert not page.evaluate("calls.some(x=>x[0]==='apply')")
     mode=page.locator('#tvg-backup-import-mode');mode.select_option('learning')
     assert apply.is_disabled() and not page.locator('#tvg-backup-import-keys').is_checked()
-    inspect.click();page.once('dialog',lambda d:d.accept());apply.click()
-    page.wait_for_function("calls.some(x=>x[0]==='apply' && x[3]==='learning' && x[4]==='plain')")
+    inspect.click()
+    warning=page.locator('.tvg-backup-warning')
+    warning.wait_for(state='visible')
+    assert warning.is_visible() and '本次仅恢复学习记录' in warning.inner_text()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # The dialog must explain the omitted data, not just say 'are you sure'.
+    dialogs=[]
+    def accept_narrow(d):
+        dialogs.append(d.message)
+        d.accept()
+    page.once('dialog',accept_narrow);apply.click()
+    page.wait_for_function("calls.some(x=>x[0]==='apply' && x[3]==='learning' && x[4]==='plain' && x[5]==='narrow')")
+    assert '观看历史、设置、配对和通知内容均不会导入' in dialogs[0]
     assert apply.is_disabled()
     page.locator('summary').click();undo=by_role('button','恢复导入前快照');assert undo.is_visible()
     page.once('dialog',lambda d:d.dismiss());undo.click();assert not page.evaluate("calls.some(x=>x[0]==='undo')")

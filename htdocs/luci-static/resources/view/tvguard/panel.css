@@ -232,6 +232,8 @@
 .tvg-backup .tvg-backup-apply .tvg-card-desc { margin: 0; }
 .tvg-backup .tvg-message { white-space: pre-line; overflow-wrap: anywhere; color: inherit; }
 .tvg-backup .tvg-message:empty { margin: 0; }
+.tvg-backup .tvg-backup-warning { color: inherit; border: 1px solid var(--tvg-line); border-inline-start: 4px solid #c1842c; border-radius: 6px; padding: 10px 12px; font-size: .88rem; line-height: 1.55; margin-top: 12px; overflow-wrap: anywhere; }
+.tvg-backup .tvg-backup-warning:empty { display: none; }
 .tvg-backup .tvg-backup-undo summary { padding: 10px 0; line-height: 24px; }
 .tvg-backup .tvg-backup-undo > .tvg-card-desc { margin: 6px 0 10px; }
 

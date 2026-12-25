@@ -19,6 +19,14 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y lua5.1
           LUA=lua5.1 python3 tests/test-portable.py
           node tests/test-portable-ui.js
+      - name: Exercise portable restore scopes in Chromium
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tvg-browser"
+          "$RUNNER_TEMP/tvg-browser/bin/pip" install playwright==1.51.0
+          chrome="$(command -v google-chrome || command -v chromium)"
+          test -x "$chrome"
+          "$RUNNER_TEMP/tvg-browser/bin/python" tests/test-portable-layout.py --chromium "$chrome"
       - name: Validate shell syntax
         shell: bash
         run: |

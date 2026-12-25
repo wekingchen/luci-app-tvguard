@@ -198,16 +198,54 @@ test -n "$chunk"
 transfer clear "$id"
 id=$(transfer begin)
 transfer append "$id" 0 "$chunk"
-summary=$(transfer inspect "$id")
+summary=$(transfer inspect "$id" learning plain)
 h=${summary%% *}
+case "$summary" in "$h none "*) ;; *) exit 1;; esac
 printf 'changed\n' > /etc/tvguard/learning-last.txt
-transfer apply "$id" "$h" learning plain
+transfer apply "$id" "$h" learning plain normal
 grep -qx 'sample result' /etc/tvguard/learning-last.txt
 test "$(uci get tvguard.main.allow_enforcement)" = 0
 test "$(/usr/libexec/tvguard-fw inspect)" = allowed
 transfer undo
 grep -qx changed /etc/tvguard/learning-last.txt
 echo "PASS: OpenWrt migration, disarm and undo"
+# Reproduce the N1-to-x86 UI mistake via the real rpcd endpoint: a full
+# backup inspected as learning-only must identify omissions and refuse an
+# unconfirmed narrowing, then restore settings when the scope is corrected.
+uci set tvguard.main.weekday_minutes=91
+uci set tvguard.main.bark_enabled=0
+uci set tvguard.main.bark_key=fixtureSource123
+uci commit tvguard
+receipt=$(transfer export portable keys)
+id=${receipt%% *}
+test "${receipt#* }" -le 12288
+chunk=$(transfer part "$id" 0)
+transfer clear "$id"
+id=$(transfer begin)
+transfer append "$id" 0 "$chunk"
+uci set tvguard.main.weekday_minutes=45
+uci set tvguard.main.bark_key=fixtureTarget456
+uci commit tvguard
+summary=$(transfer inspect "$id" learning plain)
+h=${summary%% *}
+case "$summary" in "$h learning "*) ;; *) exit 1;; esac
+if transfer apply "$id" "$h" learning plain normal; then exit 1; fi
+if transfer apply "$id" "$h" portable keys normal; then exit 1; fi
+test "$(uci get tvguard.main.weekday_minutes)" = 45
+test "$(uci get tvguard.main.bark_key)" = fixtureTarget456
+summary=$(transfer inspect "$id" portable keys)
+case "$summary" in "$h none "*) ;; *) exit 1;; esac
+case "$summary" in *fixtureSource123*|*fixtureTarget456*) exit 1;; esac
+transfer apply "$id" "$h" portable keys normal
+test "$(uci get tvguard.main.weekday_minutes)" = 91
+test "$(uci get tvguard.main.bark_key)" = fixtureSource123
+test "$(uci get tvguard.main.bark_enabled)" = 0
+test "$(uci get tvguard.main.allow_enforcement)" = 0
+test "$(/usr/libexec/tvguard-fw inspect)" = allowed
+transfer undo
+test "$(uci get tvguard.main.weekday_minutes)" = 45
+test "$(uci get tvguard.main.bark_key)" = fixtureTarget456
+echo "PASS: OpenWrt scoped preview and full settings recovery through ubus file.exec"
 b=/tmp/tvg-sysupgrade-backup.tar.gz
 trap 'rm -f "$b" /tmp/tvg-sysupgrade.list' EXIT
 sysupgrade -b "$b"
