@@ -60,7 +60,7 @@ return view.extend({
                 modeHelp.textContent = { learning:'仅转移学习记录，不包含设置或凭据。', portable:'转移学习记录、观看历史和时间设置；保留本机网络绑定。', local:'仅限同一安装标识，不能用于跨设备迁移。' }[mode.value];
                 hint.textContent = keys.checked ? '备份未加密，只在可信设备间传输，不要分享。' :
                     (mode.value === 'learning' ? '切换到跨设备迁移或本机恢复后可选。' :
-                        (prefix === 'import' ? '不勾选则不会恢复 Bark 推送 ID 或已有配对授权。' : '默认不导出 Bark 推送 ID 或配对授权；隧道令牌和浏览器 Cookie 不会被复制。'));
+                        (prefix === 'import' ? '不勾选则不恢复 Bark、已有家长授权或自定义设备名称。' : '默认不导出 Bark、家长授权或自定义设备名称；隧道令牌和浏览器 Cookie 不会被复制。'));
             }
             function changed() { describe(); if (prefix === 'import') clearPreview(); else { exportMsg.textContent = ''; sync(); } }
             mode.addEventListener('change', function() { keys.checked = false; changed(); });
@@ -69,7 +69,7 @@ return view.extend({
             return { mode:mode, secret:function() { return mode.value !== 'learning' && keys.checked ? 'keys' : 'plain'; }, node:el('div','tvg-backup-options',[
                 el('div','tvg-backup-scope',[E('label', { 'for':id+'-mode', 'class':'tvg-backup-label' }, verb+'范围'), mode, modeHelp]),
                 el('div','tvg-backup-secrets',[el('span','tvg-backup-label','配对与通知'),
-                    E('label', { 'for':id+'-keys', 'class':'tvg-backup-check' }, [keys, el('span','tvg-check-text','包含电视配对、有效家长授权和 Bark 凭据')]), hint])
+                    E('label', { 'for':id+'-keys', 'class':'tvg-backup-check' }, [keys, el('span','tvg-check-text','包含电视配对、家长授权及设备名称、Bark 凭据')]), hint])
             ]) };
         }
         var out = settings('export','导出'), into = settings('import','恢复');
