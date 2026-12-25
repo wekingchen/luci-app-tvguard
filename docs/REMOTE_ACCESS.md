@@ -1,69 +1,45 @@
-# TVGuard · 远程访问（Cloudflare Tunnel）
+# Cloudflare Tunnel · 远程访问
 
-当前稳定版本：**v0.1.16-r24**。LuCI 远程访问页的 UI 已于 2026-11-18 获用户真机确认正常。N1 上原有专用 Tunnel 已由用户完成真实配置，iPhone 蜂窝网络通过 `https://tv.rqqr.de` 访问与控制正常。r15 仅改 LuCI 远程访问页面的视觉和交互。
+使用专为 TVGuard 家长遥控建立的 Cloudflare Tunnel。Docker 容器名称固定为 `tvguard-cloudflared`，只管理带 `org.tvguard.owner=luci-app-tvguard` 所有权标签的容器。不得接管其他 Tunnel 或修改代理、Docker 全局配置。
 
-## 页面结构
+## 首次设置（N1 / x86）
 
-- **运行摘要**：专用 Docker 容器状态、Token 是否已保存、Metrics 是否仅本机监听。
-- **外网家长遥控**：清晰展示 `https://tv.rqqr.de`，提供打开与复制；不把容器“运行中”误判为 Cloudflare 已 Healthy。
-- **Tunnel 服务**：仅能启动、重启或停止 tvguard-cloudflared；停止前提示外网会中断，家中 HTTP 不会因此停止。
-- **维护与诊断（高级）**：Token 修改和有限日志默认折叠，不干扰日常家长使用。Token 不回显，修改时需确认；读取日志仅限专用容器最近 60 行、最多 16 KiB。
-
-桌面使用状态摘要和双栏卡片，移动端改为单栏并重排长地址与操作按钮。与家长遥控页面共用受作用域限制的 `panel.css`，不影响其它 LuCI 页面。
-
-## 现有真实配置
-
-| 项目 | 内容 |
-| --- | --- |
-| 公网地址 | `https://tv.rqqr.de` |
-| Tunnel 容器 | `tvguard-cloudflared` |
-| Published application route | `tv.rqqr.de` → `http://localhost:18765` |
-| Docker 网络 | `host` |
-| Metrics | `127.0.0.1:20241`，仅本机回环 |
-| 家长遥控服务 | 本机 `127.0.0.1:18765`，家中另开放 br-lan 私有 IPv4 |
-| Cloudflare Access | **当前未启用**（用户选择的简洁方案） |
-
-**安全边界**：公网域名可公开加载页面，但所有模式/奖励操作依然由 TVGuard 自身设备配对授权保护。未经配对的会话不可直接控制。不得在 Tunnel 中发布 LuCI、RPCD、SSH 或 Docker socket；不得转发其它容器或调整 N1 防火墙。长期令牌泄露后可能长期有效，建议只给可信设备配对并及时撤销丢失设备。将来若需要增强安全性，可以选择额外配置 Cloudflare Access；不是当前配置的必需组件。
-
-## 原有控制功能与安装限制
-
-- 只有本模块创建且带有 `org.tvguard.owner=luci-app-tvguard` 标签的同名容器可被管理，不接管 Vaultwarden 或 ntfy。
-- Token 以 N1 XFS 限权文件保存；不放入 UCI、Docker 环境变量或命令参数。前端通过权限受控的 `/tmp/tvguard-tunnel/token.pending` 提交新 Token，不回显。
-- 新建容器固定 `--protocol http2`、`--metrics 127.0.0.1:20241`。旧版的手动“安全重建”按钮仍未恢复；**r23 是一次性的、所有权受限的后台协议迁移**，不是任意容器重建入口。
-- 升级后若 TVGuard 容器正在运行且所有权匹配，会暂存旧容器并创建 HTTP/2 容器；仅在日志显示真正注册 HTTP/2 边缘连接后才清理备份，失败则恢复旧容器。若旧容器已停止，安装时不会偷偷启动；日后从 LuCI 手动启动/重启时执行迁移。
-- LuCI 显示的是容器启动协议，**不是 Tunnel 健康状态保证**；成功应以四条 `Registered tunnel connection ... protocol=http2` 日志、实际 5G 公网访问为准。
-- 为保护本地服务，升级不会修改任何 Token 内容、Metrics 绑定、Cloudflare 路由、用户授权、ZeroTier 或其它 Docker 容器。
-- Docker 镜像必须已存在，本模块不会自动下载；原有 tvguard-agent-bridge、电视计费、NoMount、ZeroTier、其它 Tunnel 都不因 LuCI 的 UI 改版而改变。
-
-## 版本与验收
-
-- r14：家中和蜂窝网络真实配对、遥控与连接来源显示均已通过。
-- r15：LuCI 远程访问 / 家长遥控视觉层、动作状态、日志折叠及设备列表移动排版已在源码与自动化层进行回归；**用户已完成桌面/手机视觉验收**。
-- iPhone 使用 Safari 把统一 HTTPS 域名添加到主屏幕即可作为单一入口；用户已确认 N1 重启后运行正常，未来 OTA/长期运行另行观察。
-
-## r16 · 标题遮挡修复
-
-真机截图中「远程访问」主标题被 LuCI 主题绘制为蓝色横栏。r16 取消页面顶端会触发主题全局规则的 `header` 和 `h2` HTML 标签，替换为独立标题容器，并保留无障碍标题语义；不影响 Cloudflare 域名、配对、Token 或容器状态。
-
-## r23 · QUIC 超时与 HTTP/2 对照
-
-现场日志中 `tvguard-cloudflared` 与 `ntfy_cloudflared` 均发生 QUIC 握手/已建立连接超时，而 Vaultwarden 使用 HTTP/2 相对稳定；N1 局域网 TVGuard HTTP=200 耗时约 2.36ms。选择在 TVGuard 上固定 HTTP/2（TCP 7844）做稳定性对照，不改变 N1 全局 DNS、iptables 或其它 Tunnel。
-
-验证只读命令：
+1. 确保路由器持久存储、Docker 守护进程已正常运行。x86 如果是 squashfs/overlay，推荐为 Docker 使用直接挂载的 ext4 数据盘，见[x86 存储指南](X86_64.md)。
+2. 在 LuCI「家长遥控」先启用独立 uhttpd 服务；匿名本机 CGI 应返回 401。
+3. 在 Cloudflare 后台创建专用 Tunnel 与 Published application route，Service URL 只指向 `http://127.0.0.1:18765`（host 网络）。填写属于自己的公网域名；本仓库当前 LuCI 的公网地址显示常量为 `https://tv.rqqr.de`，仅适用于配置了该域名的部署。其他部署应使用自己的路由地址，必要时调整展示常量，不把别人的域名当成自动可用。
+4. 管理员在路由器拉取镜像（TVGuard 不自动下载）：
 
 ```sh
-docker inspect -f '{{json .Config.Cmd}}' tvguard-cloudflared
-docker logs --since 10m tvguard-cloudflared 2>&1 | grep -E 'Registered tunnel connection|protocol=http2|Failed to dial|Connection terminated' | tail -30
-/usr/libexec/tvguard-tunnel status
+docker pull cloudflare/cloudflared:latest
+docker run --rm --network none cloudflare/cloudflared:latest --version
 ```
 
-若状态依旧 `auto`，先检查迁移错误和备份容器 `tvguard-cloudflared-before-http2`，不要手动删除未知容器。HTTP/2 仅改变 cloudflared 到 Cloudflare 边缘的出站传输协议，不会让内网 HTTP 回源变为 HTTPS。
+版本需不低于 2025.4.0，支持 `--token-file`。Lua/Bridge 不依赖 Docker；只有远程 Tunnel 需要 Docker。镜像检查失败先解决 Docker/架构/存储问题。
 
-## r24 · Portainer 已下载镜像后的安全重建
+5. 在 LuCI「远程访问 → 维护与诊断」保存专用 Tunnel Token，点击启动。不要在终端命令、聊天或日志中直接粘贴 Token，不需要手工拼接 docker run。CLI 等效启动为 `/usr/libexec/tvguard-tunnel start`，但前提是 LuCI 已保存 Token。
+6. 看容器、日志、Cloudflare 后台与手机蜂窝网访问。容器运行不等于公网已通：如果是 Host Error，优先确认本机独立家长遥控服务是否已启用并返回 401，不盲目重建容器。
 
-- 在 Portainer 中拉取 `cloudflare/cloudflared:latest` 之后，**现有容器不会自动升级**；`docker restart`、LuCI「重启」与停止再启动均复用容器原镜像。
-- 安装 r24 IPK 后，LuCI「远程访问 → 维护与诊断 → 本地镜像更新（高级）」会只读比较 `docker inspect -f '{{.Image}}' tvguard-cloudflared` 与 `docker image inspect -f '{{.Id}}' cloudflare/cloudflared:latest`。不同才允许「应用本地最新镜像」。
-- 点击前确认：这是**替换运行中的 TVGuard 专用容器**，导致外网短暂中断；家中 HTTP 与儿童控制仍由独立进程维护。若 Tunnel 停止或权限/Token 不符合要求，不执行更新。
-- 执行期间先暂存旧容器 `tvguard-cloudflared-before-local-image`，用 Portainer 已拉取的本地最新镜像创建新容器，继承 TVGuard 预定启动参数 `--protocol http2`、持久只读 Token、Metrics 127.0.0.1:20241、日志轮转和所有权标签。只在新 HTTP/2 边缘连接注册成功且新镜像 ID 匹配后删除旧容器；否则尝试原样恢复旧容器。
-- **不联网拉取，不影响 ntfy/Vaultwarden，且不把 cloudflared 程序自动更新交给容器内部**。r24 仅增加显式更新操作，不改变安装后既有稳定镜像。
-- 实际验收：点击后观察页面状态「当前容器已使用 N1 本地最新镜像」，`docker logs --since 10m tvguard-cloudflared` 记录 `protocol=http2`，iPhone 5G 下 `https://tv.rqqr.de/` 能完成状态刷新。
+## 容器、存储与更新
+
+- 固定 host 网络、HTTP/2、仅本机 Metrics `127.0.0.1:20241`、`unless-stopped`、禁用容器内自动更新和有限日志。Token 通过只读文件挂载，x86 为 `/etc/tvguard/cloudflared/token`，N1 为 `/mnt/mmcblk2p4/tvguard-cloudflared/token`；不存入 Docker 环境、参数或 UCI。
+- Docker 镜像可以在 Portainer/LuCI Docker 管理或终端手动拉取；正在运行的容器不会因 `docker pull` 或普通 restart 自动切换镜像。
+- 在「远程访问 → 维护与诊断 → 本地镜像更新（高级）」选择「应用本地最新镜像」。模块比较容器与本地最新镜像 ID，按专用容器所有权安全替换，确认新的 HTTP/2 边缘连接注册及镜像 ID 后清理旧备份；失败尝试还原。外网短时中断，核心控制与 LAN 独立服务不受操作影响。
+- 升级旧 auto/QUIC 运行容器时有受控 HTTP/2 迁移；如果原容器停止，不会在升级中擅自启动。不要手工删除用于回滚的专用旧容器或逐个清理陌生镜像。
+- Token 与 Docker 数据盘分别管理；便携 .tvgb 不包括 Tunnel Token。新路由器需重新核对同一 Tunnel 的 Token、域名、家长遥控开关和回源；不要把旧路由器遗留容器当成已完成迁移。
+
+## 只读诊断
+
+```sh
+/usr/libexec/tvguard-tunnel status
+docker info --format 'Root={{.DockerRootDir}} Driver={{.Driver}}'
+/usr/libexec/tvguard-tunnel logs | grep 'Registered tunnel connection'
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:18765/cgi-bin/tvg?action=status'
+```
+
+`storage_ready`、`configured`、`docker_ready`、`image_present`、`container=running`、`metrics_local`、`transport=http2` 与 `image_update=current` 说明本机条件正常；仍需真实公网请求。若版本探测报错，可运行上面的无 Token `docker run --rm --network none ... --version` 区分 overlay 挂载错误、容器启动失败和版本解析错误。
+
+## 安全边界
+
+家长遥控自身配对是必需认证。当前部署并未强制 Cloudflare Access；公网可加载配对页，长期 Cookie 泄露需立即撤销。若自行启用 Access，应正确验证策略和 JWT/AUD，并分别验证外层登录及内层配对。HTTP/2 是 cloudflared 到边缘传输协议，不等于内网回源自动加密。只允许可信局域网 HTTP，不在 WAN 端口映射 18765，不暴露 LuCI/SSH/RPCD/Docker。
+
+N1 历史真实公网验收及 x86 新数据盘真实重启后手机访问均有通过记录；不代表未来 sysupgrade 或所有网络均无故障。见[测试与验收](TESTING.md)。

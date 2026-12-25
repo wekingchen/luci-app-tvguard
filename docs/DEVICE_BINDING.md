@@ -1,43 +1,28 @@
-# TVGuard 0.1.17-4 双平台设备绑定候选版
+# TVGuard 设备绑定与换网
 
-仅用于 opkg。默认构建 x86_64，N1 使用 sh scripts/build-n1.sh 单独生成 dist/n1 下的 all 包。N1 包依赖原 XFS 布局，勿用于其他 ARM 或 x86 主机。两端共享控制器、LuCI、Agent 认证和防火墙适配器。N1 r2 已完成下述真机回归；r3 的 x86 实际 QEMU 验收通过。r4 统一版本及双平台构建，仍是候选版。新平台保持观察模式，保留原版和数据备份。
+现有 N1 和 x86 的绑定入口均为 LuCI「服务 → 电视时间管理 → 设置 → 电视设备绑定」，不是按视频 App 绑定。绑定目标必须是实际经本机的直连电视，切换绑定前关闭正式控制及管理员授权。
 
-## 绑定和迁移
+1. 唤醒电视，从路由器设备列表/电视网络设置核对真实 MAC 与 IPv4。刷新 LuCI 发现列表，选择电视所在 LAN 接口。
+2. 推荐在保留真实源 MAC 的同一二层网络选择 **MAC 绑定**；若拓扑不满足条件，则用唯一、保留的固定 IPv4。不要绑上级网关、AP 或另一设备；有线/无线可能有不同的电视 MAC。
+3. 校验并应用绑定；MAC 需要唯一活动邻居，新绑定不能仅凭 STALE 或 DHCP 租约确认。固定 IP 应确保不会被他人复用。若设备未出现，先让电视产生网络流量并刷新。
+4. MAC 模式自动识别直连 IPv4 变化，UCI 的 ip 可保留首次绑定值，当前地址使用 `/usr/libexec/tvguard-device current`。不要只因配置 IP 未更新就重新绑定。若邻居冲突或 MAC 模块缺失，排查实际网络，不自动退回固定 IP。
+5. **路由器换 IP 与电视换 IP 是两件事**：只改变电视地址通常无需改助手的接收端；换网关时将电视助手接收端地址改为新路由器 LAN IP，使用设置页的 120 秒电视助手配对窗口。不要用家长手机配对码。
 
-已有安装沿用原有 IP 和接口。新安装默认仍为 192.168.101.76 / br-lan，正式控制关闭。先核实地址，避免采集到同地址的其他设备。关闭正式控制及其授权，保存已有编辑，唤醒电视，在设置中选择接入接口、MAC 或固定 IP，校验再应用。系统 LAN 由 netifd 查询，接口更名需要重新选择。仅在电视流量经过本机、入口保留电视真实源 MAC 时启用 MAC 绑定。不能绑定路由器、AP 或上游网关的 MAC。无线与有线可能使用不同地址。
+换机的数据迁移请用[备份与恢复](PORTABLE_BACKUP.md)，目标机的接口和电视绑定始终保留。不要让旧、新网关同时控制同一台电视。
 
-邻居表用于确认 MAC，租约仅用于显示候选项。STALE 不能单独授权新绑定。固定 IP 模式请保证静态地址不被复用。MAC 模式中 UCI 的 ip 保留首次绑定地址，当前地址用 /usr/libexec/tvguard-device current 查看。正式控制下换 IP 无需重建 MAC 规则。若路由器本身换 IP，手动修改电视助手的服务地址并重新配对。迁移设备时不要直接复制 N1 符号链接，尚无跨机自动导入。
+## 验收与诊断
 
-## 验收
+```sh
+/usr/libexec/tvguard-device current
+/usr/libexec/tvguard-data status
+/usr/libexec/tvguard-isolation-audit
+/usr/libexec/tvguard-fw inspect
+/usr/libexec/tvguard-status status
+/usr/libexec/tvguard-agent-bridge-report status
+```
 
-- 依次检查 /usr/libexec/tvguard-compat-check、/usr/libexec/tvguard-isolation-audit 和 /usr/libexec/tvguard-status status。
-- 在电视首页、低码率播放、暂停、恢复播放时核对 Agent 状态和累计时长。更换电视 IP 后确认助手恢复、旧地址其他设备不计时、当日额度及学习数据保留。
-- 观察模式下重启和重载防火墙，核对唯一绑定和恢复状态。无法识别 MAC 时排查邻居表、接口和内核匹配模块，不自动切换成 IP。
-- 本版仅控制 IPv4。IPv6 提示只是接口检测，不证明电视是否有 IPv6 出口。MAC 模式下实验性回程观测关闭。fw4 流量卸载会导致预检拒绝。未验证前不要启用正式控制。
+兼容性检查 `/usr/libexec/tvguard-compat-check` 建议在正式控制、授权和实验观测三项均关闭时运行（fw3 为必需条件；fw4 要求控制与授权关闭）；会同步 TVGuard 自身规则，不是纯只读命令。审计必须为 `ok`，观察模式 gate 为 `allowed`。测试首页、低码播放、暂停、恢复、换 IP、旧地址不误计及重启；管理员解锁和开启正式控制前确认可恢复访问。
 
+IPv4、入口保留电视 MAC、实际经过本机是控制前提。IPv6 提示不是 IPv6 封禁能力。MAC 模式下实验性回程观测关闭；fw4 流量卸载/flowtable 拒绝情形见 [x86 说明](X86_64.md)。
 
-## 2026-12-23 N1 r2 真机记录
-
-- 从原 r27 离线升级，学习文件 SHA256 一致；保留原 XFS 数据目录。
-- 固定 IP 及 MAC 模式播放计时、暂停免计时、恢复播放通过。电视应用 Activity 更新后现场补学播放/暂停各 180 秒。
-- MAC 绑定设备从 192.168.101.76 切至 .78 后自动发现新地址，Agent 重连，防火墙审计 ok；旧邻居项 STALE 未被当成当前地址。
-- 额度用尽后正式控制 gate=blocked；家长模式 gate=allowed、Agent 恢复，累计 4128 秒不变。
-- N1 重启后 MAC、新 IP、家长模式、enforce=1、armed=1、4128 秒、XFS 挂载、Agent 与防火墙全部保持正常。
-- LuCI 应用绑定路径问题经现场热修复并在 09329aa 中修复。r3 改善选择设备、刷新列表、界面及 IPv6 提示；固定 IP 无有效邻居时不再凭配置生成确认记录。
-- 不代表 IPv6、实际跨网段、x86 OpenWrt 真机、重启后远程 Web App 已验证。r4 升级支持 r27、r2 和 r3；回退 r27 时 MAC 模式仍需先关闭控制及授权并确认电视 IP。
-
-## x86 QEMU 验收基线（2026-12-23）
-
-- 测试提交 af6ce25772439331afe5ec6e68aefd95f26f796b；[实际 OpenWrt VM #9](https://github.com/wekingchen/luci-app-tvguard/actions/runs/51341658528)、[完整回归 #17](https://github.com/wekingchen/luci-app-tvguard/actions/runs/51341658269) 均通过。
-- 官方 OpenWrt 24.10.5 x86/64 ext4 镜像，fw4/nftables；真实 opkg 安装、持久化根、服务启动、固定 IP / MAC 实际 WAN HTTP 转发。
-- 模拟电视从 192.168.77.76 换至 .78；旧邻居自然老化至 STALE，新邻居 REACHABLE，自动迁移；正式控制实际 HTTP 超时，独立管理地址正常；fw4 reload 仍阻断，切家长模式恢复。
-- 真实重启（Boot ID 不同）后 MAC、.78、家长模式、正式控制标志、Agent 密钥及持久化存储保持；HTTP 再次通过。未模拟实际电视 APK、硬件流量卸载、IPv6 或跨网段迁移。
-- r4 更新缓存键、N1 离线升级脚本及原生双平台构建。主线 CI 统一执行 N1 旧功能、真实 Linux 内核隔离、打包和实际 OpenWrt x86 VM；未通过不得发布候选 Release。
-
-## r4 安装和回退
-
-N1：解压 TVGuard-N1-r4.tar.gz，进入 tvguard-n1-r4 后执行 `sh n1-trial.sh check`，通过才执行 `sh n1-trial.sh upgrade`。保留自动快照，回退前关闭控制和授权并唤醒电视确认固定 IP。回退包为原始 r27、SHA256 已锁定。x86：安装 x86_64 IPK，先观察模式，核对兼容检查、防火墙审计和绑定；不直接导入 N1 软链接或使用 N1 包。
-
-### r4 主线复核补充
-
-主线 CI #681 在实际 x86 环境发现正式控制切换竞态：控制器进入互斥锁前读取 UCI，等待锁时另一个命令可修改 enforce/armed；等待者随后可能按旧配置更新 gate。修复为所有写命令取得同一控制器锁后才加载配置。增加确定性并发双向开关测试（旧实现复现失败，修复后通过）及跨至少一个 daemon tick 的三次实际 HTTP 阻断检测。不放宽防火墙隔离、MAC 唯一性或两级授权门禁。
+2026-12-23 N1 实测 MAC 换 IP、播放暂停恢复、正式阻断、家长放行与重启；x86 QEMU 验证过真实 IPv4 转发和防火墙重载。历史 r2/r3/r4 证据见[归档索引](ARCHIVE.md)，当前 r3 发布门禁见[测试](TESTING.md)。不能把该历史 N1 验收直接视作新家用 x86 计时已验收。
