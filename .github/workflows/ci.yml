@@ -12,6 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check both platform Tunnel image-probe diagnostics
+        run: python3 tests/test-tunnel-image-probe.py
       - name: Stage actual N1 profile for legacy regression
         run: cp -R profiles/n1/. .
       - name: Portable backup and cross-platform restore fixtures
