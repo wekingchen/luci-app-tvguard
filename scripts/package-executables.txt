@@ -44,3 +44,5 @@ usr/libexec/tvguard-compat-check-legacy
 usr/libexec/tvguard-x86-bind
 usr/libexec/tvguard-device
 usr/libexec/tvguard-portable
+usr/libexec/tvguard-agent-pair-status
+usr/libexec/tvguard-agent-pair-manage

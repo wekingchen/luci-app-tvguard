@@ -80,7 +80,7 @@ local function validate(k,v)
   if k=="origin" then return hex(v,32) end
   if k=="platform" then return v=="n1" or v=="x86" end
   if k=="binding" then return v=="" or (#v==17 and v:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$")) end
-  if k=="agent-bridge.key" then local s=v:gsub("\n$","");return hex(s,32) or hex(s,64) end
+  if k=="agent-bridge.key" then local s=v:gsub("\n$","");return hex(s,32) end
   if k=="generation" then return hex(v:gsub("\n$",""),64) end
   if k=="sessions" then
     lines(v,function(l) local a=fields(l,"|");need(#a==5 and hex(a[1],64) and #a[2]<=12 and a[2]:match("^%d+$") and hex(a[3],64) and #a[4]<=12 and a[4]:match("^%d+$") and #a[5]<=48 and a[5]:match("^[%w ]+$"),"家长授权格式无效") end);return true
@@ -210,16 +210,21 @@ end
 local function safe_snapshot(s)
   return s and s:sub(1,#D+1)==D.."/" and s:sub(#D+2):match("^%.portable%-snap%.%w%w%w%w%w%w$") and not islink(s)
 end
-local function restore(t,mode,secret)
+local function check_mode(t,mode)
   need(mode=="learning" or t.binding~=nil,"此备份只含学习记录，请选择对应模式")
   if mode=="local" then need(t.origin==identity(false) and t.platform==profile,"不是本机备份，请选跨设备迁移") end
+  if mode=="learning" then
+    local n=0;for k in pairs(t) do if L[k] then n=n+1 end end
+    need(n>0,"没有可恢复的学习数据")
+  end
+end
+local function restore(t,mode,secret)
+  check_mode(t,mode)
   local m=paths();local staged={}
   need(capture("uci changes tvguard")=="","请先保存或撤销未提交的 TVGuard 配置")
   directory(D.."/config",true);directory(remote,true)
   need(not read(D.."/.portable-pending"),"上次恢复未收尾，请先执行恢复检查")
   for _,k in ipairs(learn) do staged[k]=t[k] end
-  local count=0;for _ in pairs(staged) do count=count+1 end
-  if mode=="learning" then need(count>0,"没有可恢复的学习数据") end
   if mode~="learning" then
     staged["events.log"]=t["events.log"]
     if t.counters then
@@ -280,7 +285,9 @@ end
 local function transfer()
   directory(run,true);cmd("chmod 700 "..q(run));tmp=capture("mktemp -d "..q(run.."/job.XXXXXX"))
 end
-local function ticket() local id=capture("/usr/libexec/tvguard-random-hex 16");need(hex(id,32));atomic(run.."/ticket",id);return id end
+local function ticket()
+  local id=capture("/usr/libexec/tvguard-random-hex 16");need(hex(id,32));atomic(run.."/ticket",id);os.remove(run.."/review");return id
+end
 local function verifyid(id) need(hex(id,32) and read(run.."/ticket")==id,"文件已过期或已被另一操作替换") end
 local function choose(mode,s)
   need(mode=="learning" or mode=="portable" or mode=="local","未知恢复模式");need(s=="plain" or s=="keys")
@@ -291,25 +298,56 @@ local function summary(t)
   for k,v in pairs(t) do if L[k] then n=n+1;if k=="learning-sessions.csv" then local discard;discard,l=v:gsub("\n","") end end;if S[k] then keys=true end end
   return string.format("来源：%s；学习文件：%d；历史学习会话：%d；含凭据：%s；原绑定 MAC：%s",t.platform,n,l,keys and "是" or "否",t.binding or "无")
 end
+-- The original inspect/apply CLI stays compatible. A scoped inspect additionally
+-- binds the preview to the upload ticket, digest and exact selected scope.
+local function review_scope(t,mode,secret)
+  local n,l,p,b,a=0,0,0,0,0
+  for k,v in pairs(t) do
+    if L[k] then n=n+1;if k=="learning-sessions.csv" then local discard;discard,l=v:gsub("\n","") end end
+    if P[k] then p=p+1 end
+  end
+  if t.bark_key and t.bark_key~="" then b=b+1 end
+  if t.bark_key2 and t.bark_key2~="" then b=b+1 end
+  if t.sessions then local discard;discard,a=t.sessions:gsub("\n","") end
+  local agent=t["agent-bridge.key"]~=nil
+  local server=t.bark_server~=nil
+  local full=t.binding~=nil
+  local function yes(v) return v and "有" or "无" end
+  local function counts(prefs,hist,events,bark,serverSet,paired,bridge)
+    return string.format("时间与常规设置：%d 项，观看时长：%s，历史事件：%s，Bark 推送 ID：%d 个，Bark 服务器设置：%s，家长授权记录：%d 条，电视配对密钥：%s",prefs,yes(hist),yes(events),bark,yes(serverSet),paired,yes(bridge))
+  end
+  local all=counts(p,t.counters~=nil,t["events.log"]~=nil,b,server,a,agent)
+  local apply=counts(mode~="learning" and p or 0,mode~="learning" and t.counters~=nil,mode~="learning" and t["events.log"]~=nil,secret and b or 0,secret and server,secret and a or 0,secret and agent)
+  local warning="none";local note=""
+  if full and mode=="learning" then
+    warning="learning";note="；注意：这是跨设备/本机完整范围备份，但你选择了仅学习记录。设置、观看历史、配对与通知均不导入。若要迁移它们，请切换恢复范围并重新检查。"
+  elseif mode~="learning" and not secret and (b>0 or a>0 or agent or server) then
+    warning="keys";note="；注意：本次不会导入备份中的配对及通知内容（包括 Bark 服务器设置）。如需恢复这些内容，请勾选配对与通知并重新检查。"
+  end
+  return warning,string.format("来源：%s；文件中的学习记录：%d 个文件 / %d 条历史学习会话；文件中有完整迁移范围：%s；文件包含：%s；本次恢复（%s）：%d 个学习文件，%s；原绑定 MAC：%s%s",t.platform,n,l,yes(full),all,({learning="仅学习记录",portable="跨设备迁移",["local"]="本机恢复"})[mode],n,apply,t.binding or "无",note)
+end
+local function reviewed(id,hash,mode,keys)
+  return table.concat({id,hash,mode,keys}," ")
+end
 local function main()
-  local op=arg[1];need(op and #arg<=5);root();transfer();lock()
+  local op=arg[1];need(op and #arg<=(op=="apply" and 6 or 5));root();transfer();lock()
   local payload=run.."/file"
   if op=="status" then print(profile.." · 持久存储就绪");return end
   if op=="recover" then local s=read(D.."/.portable-pending");if s then need(safe_snapshot(s));recover(s,paths(),true) end;return end
-  if op=="undo" then local s=read(D.."/.portable-last");need(safe_snapshot(s),"无可用快照");valid_snapshot(s,paths());atomic(D.."/.portable-pending",s);cmd("sync");recover(s,paths(),false);print("已恢复导入前快照，正式控制保持关闭");return end
+  if op=="undo" then local s=read(D.."/.portable-last");need(safe_snapshot(s),"无可用快照");valid_snapshot(s,paths());os.remove(run.."/review");atomic(D.."/.portable-pending",s);cmd("sync");recover(s,paths(),false);print("已恢复导入前快照，正式控制保持关闭");return end
   if op=="export" then
     local secret=choose(arg[2],arg[3]);local a=pack(collect(arg[2],secret));unpackblob(a)
     atomic(payload,a);print(ticket().." "..#a);return
   end
   if op=="begin" then atomic(payload,"");print(ticket());return end
   verifyid(arg[2])
-  if op=="clear" then os.remove(payload);os.remove(run.."/ticket");return end
+  if op=="clear" then os.remove(payload);os.remove(run.."/ticket");os.remove(run.."/review");return end
   if op=="append" then
     local v=dec64(arg[4]);local n=tonumber(arg[3])
     need(regular(payload) and n and n>=0 and n+#v<=MAX,"文件过大或无效")
     local f=assert(io.open(payload,"r+b"));local size=assert(f:seek("end"))
     if n~=size then f:close();error("队列已改变",0) end
-    assert(f:write(v));assert(f:close());return
+    os.remove(run.."/review");assert(f:write(v));assert(f:close());return
   end
   if op=="part" then
     local n=tonumber(arg[3]);need(n and n>=0 and n<=MAX and n%CHUNK==0)
@@ -317,9 +355,26 @@ local function main()
     local v=f:read(CHUNK) or "";f:close();print(enc64(v));return
   end
   local t,hash=unpackblob(read(payload,MAX))
-  if op=="inspect" then print(hash.." "..summary(t).."；目标绑定："..get("mac").." / "..capture("/usr/libexec/tvguard-device current 2>/dev/null || :"));return end
+  if op=="inspect" then
+    local target="；目标绑定："..get("mac").." / "..capture("/usr/libexec/tvguard-device current 2>/dev/null || :")
+    os.remove(run.."/review")
+    if #arg==2 then print(hash.." "..summary(t)..target);return end
+    need(#arg==4,"检查范围无效")
+    local secret=choose(arg[3],arg[4]);check_mode(t,arg[3])
+    local warning,info=review_scope(t,arg[3],secret)
+    atomic(run.."/review",reviewed(arg[2],hash,arg[3],arg[4]))
+    print(hash.." "..warning.." "..info..target);return
+  end
   need(op=="apply" and hex(arg[3],64) and arg[3]==hash,"预览已失效")
-  local secret=choose(arg[4],arg[5]);restore(t,arg[4],secret);os.remove(payload);os.remove(run.."/ticket");print("已导入。正式控制和授权已关闭；请核对目标电视绑定与播放计时。")
+  local secret=choose(arg[4],arg[5])
+  local review=read(run.."/review")
+  if #arg==6 or review then
+    need(review==reviewed(arg[2],hash,arg[4],arg[5]),"所选恢复范围已改变，请重新检查备份")
+    local warning=review_scope(t,arg[4],secret)
+    need(arg[6]==(warning=="none" and "normal" or "narrow"),"请确认本次恢复范围")
+  end
+  restore(t,arg[4],secret);os.remove(payload);os.remove(run.."/ticket");os.remove(run.."/review")
+  print("已导入所选内容。正式控制及其启用许可已关闭；请核对目标电视绑定与播放计时。"..(arg[4]~="learning" and " Bark 日报保持关闭，核对后可手动开启。" or ""))
 end
 local success,err=pcall(main)
 if not success and transaction then

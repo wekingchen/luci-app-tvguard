@@ -25,6 +25,7 @@ BR, TAP, NS, PEER, CLIENT = "tvgvmbr", "tvgvmtap", "tvgvmns", "tvgvmpeer", "tv0"
 LAN, HOST, OLD, NEW = "192.168.77.1", "192.168.77.254", "192.168.77.76", "192.168.77.78"
 MAC = "02:12:34:56:78:90"
 PORT = 18880
+PAIRING_TEST_PASSWORD = uuid.uuid4().hex
 
 def run(*args, check=True, timeout=20):
     return subprocess.run(args, check=check, timeout=timeout, text=True,
@@ -75,6 +76,17 @@ def configure_network():
     client("ip", "link", "set", CLIENT, "up")
     client("ip", "route", "add", "default", "via", LAN)
 
+def serial_receipt(vm, *, reset_input=False, timeout=8):
+    # At boot the login prompt can appear before the serial line discipline
+    # reliably accepts a full command. A short, fresh, unquoted echo is harmless;
+    # the complete output line (not the command's echoed input) must round-trip.
+    if reset_input:
+        vm.sendcontrol("c")
+        vm.sendline("")
+    token = "TVG_SYNC_" + uuid.uuid4().hex[:12]
+    vm.sendline("echo " + token)
+    vm.expect(r"\r*\n" + token + r"\r*\n", timeout=timeout)
+
 def prompt(vm, timeout=180):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -82,6 +94,7 @@ def prompt(vm, timeout=180):
         try:
             vm.expect([r"root@[^\r\n]+:[^\r\n]*#\s*", r"Please press Enter to activate this console"], timeout=8)
             if vm.match.group(0).startswith("root@"):
+                serial_receipt(vm, reset_input=True)
                 return
         except pexpect.TIMEOUT:
             pass
@@ -114,8 +127,14 @@ def wait_guest_ready(vm, timeout=180):
             # The boot console may consume the very first line while netifd
             # and the login shell come up. Retry ONLY this read-only probe,
             # with a fresh unique completion marker and the existing deadline.
-            print("Serial readiness receipt missing; retrying read-only probe", flush=True)
-            vm.sendline("")
+            print("Serial readiness receipt missing; resetting input before read-only retry", flush=True)
+            # A dropped quote can leave ash in its secondary prompt. Appending
+            # more commands only extends that partial line. Interrupt this
+            # read-only boot probe, never a mutating or installation command.
+            try:
+                serial_receipt(vm, reset_input=True)
+            except pexpect.TIMEOUT:
+                pass
         except AssertionError:
             time.sleep(3)
     raise RuntimeError("OpenWrt first-boot network defaults not ready")
@@ -162,7 +181,8 @@ def boot(log):
             "-netdev", f"tap,id=lan,ifname={TAP},script=no,downscript=no",
             "-device", "e1000,netdev=lan,mac=02:11:22:33:44:01",
             "-netdev", "user,id=wan", "-device", "e1000,netdev=wan,mac=02:11:22:33:44:02",
-            "-display", "none", "-serial", "stdio", "-monitor", "none"]
+            "-display", "none", "-chardev", "stdio,id=tvgserial,signal=off",
+            "-serial", "chardev:tvgserial", "-monitor", "none"]
     vm = pexpect.spawn("qemu-system-x86_64", args, encoding="utf-8", codec_errors="replace", timeout=90)
     vm.logfile_read = log
     return vm
@@ -198,16 +218,54 @@ test -n "$chunk"
 transfer clear "$id"
 id=$(transfer begin)
 transfer append "$id" 0 "$chunk"
-summary=$(transfer inspect "$id")
+summary=$(transfer inspect "$id" learning plain)
 h=${summary%% *}
+case "$summary" in "$h none "*) ;; *) exit 1;; esac
 printf 'changed\n' > /etc/tvguard/learning-last.txt
-transfer apply "$id" "$h" learning plain
+transfer apply "$id" "$h" learning plain normal
 grep -qx 'sample result' /etc/tvguard/learning-last.txt
 test "$(uci get tvguard.main.allow_enforcement)" = 0
 test "$(/usr/libexec/tvguard-fw inspect)" = allowed
 transfer undo
 grep -qx changed /etc/tvguard/learning-last.txt
 echo "PASS: OpenWrt migration, disarm and undo"
+# Reproduce the N1-to-x86 UI mistake via the real rpcd endpoint: a full
+# backup inspected as learning-only must identify omissions and refuse an
+# unconfirmed narrowing, then restore settings when the scope is corrected.
+uci set tvguard.main.weekday_minutes=91
+uci set tvguard.main.bark_enabled=0
+uci set tvguard.main.bark_key=fixtureSource123
+uci commit tvguard
+receipt=$(transfer export portable keys)
+id=${receipt%% *}
+test "${receipt#* }" -le 12288
+chunk=$(transfer part "$id" 0)
+transfer clear "$id"
+id=$(transfer begin)
+transfer append "$id" 0 "$chunk"
+uci set tvguard.main.weekday_minutes=45
+uci set tvguard.main.bark_key=fixtureTarget456
+uci commit tvguard
+summary=$(transfer inspect "$id" learning plain)
+h=${summary%% *}
+case "$summary" in "$h learning "*) ;; *) exit 1;; esac
+if transfer apply "$id" "$h" learning plain normal; then exit 1; fi
+if transfer apply "$id" "$h" portable keys normal; then exit 1; fi
+test "$(uci get tvguard.main.weekday_minutes)" = 45
+test "$(uci get tvguard.main.bark_key)" = fixtureTarget456
+summary=$(transfer inspect "$id" portable keys)
+case "$summary" in "$h none "*) ;; *) exit 1;; esac
+case "$summary" in *fixtureSource123*|*fixtureTarget456*) exit 1;; esac
+transfer apply "$id" "$h" portable keys normal
+test "$(uci get tvguard.main.weekday_minutes)" = 91
+test "$(uci get tvguard.main.bark_key)" = fixtureSource123
+test "$(uci get tvguard.main.bark_enabled)" = 0
+test "$(uci get tvguard.main.allow_enforcement)" = 0
+test "$(/usr/libexec/tvguard-fw inspect)" = allowed
+transfer undo
+test "$(uci get tvguard.main.weekday_minutes)" = 45
+test "$(uci get tvguard.main.bark_key)" = fixtureTarget456
+echo "PASS: OpenWrt scoped preview and full settings recovery through ubus file.exec"
 b=/tmp/tvg-sysupgrade-backup.tar.gz
 trap 'rm -f "$b" /tmp/tvg-sysupgrade.list' EXIT
 sysupgrade -b "$b"
@@ -238,7 +296,7 @@ def test(vm):
             time.sleep(5)
     guest(vm, 'opkg update', timeout=240)
     guest(vm, f'wget -O /tmp/tvguard.ipk http://{HOST}:{PORT}/{package.name}; '
-              'opkg install /tmp/tvguard.ipk', timeout=240)
+              'opkg install /tmp/tvguard.ipk luci-theme-bootstrap uhttpd-mod-ubus', timeout=240)
     # Capture actual guest nft version and table before strict ownership check.
     # Do not repair/delete rules in the test: failures must remain visible.
     print(guest(vm, 'nft --version; nft -s -y list table ip tvguard_x86 || :; '
@@ -256,6 +314,35 @@ def test(vm):
     guest(vm, f'/usr/libexec/tvguardctl bind br-lan mac {MAC}; '
               f'[ "$(/usr/libexec/tvguard-device current)" = {OLD} ]')
     probe_http()
+    # Keep the disposable VM's test password out of the serial transcript.
+    env = dict(os.environ, TVG_TEST_VM_PASSWORD=PAIRING_TEST_PASSWORD)
+    log = vm.logfile_read
+    vm.logfile_read = None
+    try:
+        vm.sendline("passwd root")
+        vm.expect(r"(?i)new password:", timeout=10)
+        vm.sendline(PAIRING_TEST_PASSWORD)
+        vm.expect(r"(?i)(retype|repeat) password:", timeout=10)
+        vm.sendline(PAIRING_TEST_PASSWORD)
+        vm.expect(r"password for root changed by root", timeout=15)
+    finally:
+        vm.logfile_read = log
+    # A live TV must be a reachable bound LAN neighbor before opening the UI.
+    # Exercise genuine guest checks; do not seed a neighbor, open a window or
+    # change authorization to make this pass. Status contains no token/key.
+    ping(LAN)
+    proof = guest(vm, f'ping -c 1 -W 2 {OLD} >/dev/null; '
+                      's=$(/usr/libexec/tvguard-agent-pair-status); '
+                      'echo "pair readiness: $s"; '
+                      f'[ "$s" = "0 ready {OLD}" ]')
+    print("PASS: closed pairing window, real bound neighbor and healthy receiver", flush=True)
+    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("test-agent-pair-browser.py")), LAN, OLD],
+                   env=env, check=True, timeout=220)
+    # Expired RAM marker from the old command line cannot authorize a claim.
+    guest(vm, 'printf "1\\n" > /var/run/tvguard-agent-bridge/pair-window')
+    expired=client("curl","--noproxy","*","-sS","-o","/dev/null","-w","%{http_code}",
+                   "--max-time","5","--data-binary","PAIR1\n",f"http://{LAN}/cgi-bin/tvguard-agent")
+    require(expired.stdout=="403", "expired pairing window did not reject TV")
     client("ip", "addr", "flush", "dev", CLIENT, "scope", "global")
     client("ip", "addr", "add", NEW + "/24", "dev", CLIENT)
     client("ip", "route", "replace", "default", "via", LAN)
@@ -330,6 +417,8 @@ def self_test():
     # Real local PTY transport and the exact CR CR LF format seen in QEMU.
     local = pexpect.spawn("/bin/sh", ["-i"], encoding="utf-8", timeout=5)
     try:
+        local.sendline("printf \'unfinished")
+        serial_receipt(local, reset_input=True, timeout=5)
         guest(local, "true", timeout=5)
         try:
             guest(local, "false", timeout=5)

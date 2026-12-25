@@ -93,6 +93,8 @@ for name in (
     "usr/libexec/tvguard-agent-bridge-setup",
     "usr/libexec/tvguard-agent-billing-hint",
     "usr/libexec/tvguard-agent-bridge-pair",
+    "usr/libexec/tvguard-agent-pair-status",
+    "usr/libexec/tvguard-agent-pair-manage",
     "usr/libexec/tvguard-agent-bridge-report",
     "usr/libexec/tvguard-agent-bridge-soak",
     "usr/libexec/tvguard-agent-fusion",

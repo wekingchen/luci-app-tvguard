@@ -96,9 +96,96 @@ def main():
         b=src.download("portable","keys")
         assert b"secret123456" in b and b"1"*64 in b and b"2"*64 not in b and b"3"*64 not in b
         (dst.data/"agent-bridge.key").write_text("b"*32+"\n")
+        # Agent protocol uses exactly 32 lowercase hex digits. An old exporter
+        # could accept a 64-digit key; an intact legacy file with that field
+        # must not overwrite a working target. Parent generations remain 64.
+        key=src.data/"agent-bridge.key"
+        key.write_text("a"*64+"\n")
+        src.go("export","portable","keys",good=False)
+        key.write_text("a"*32+"\n")
+        body=b[:-72]
+        field=b"agent-bridge.key 33\n"+b"a"*32+b"\n\n"
+        assert body.count(field)==1
+        body=body.replace(field,b"agent-bridge.key 65\n"+b"a"*64+b"\n\n")
+        legacy_hash=hashlib.sha256(body).hexdigest()
+        legacy=dst.upload(body+b"SHA256 "+legacy_hash.encode()+b"\n")
+        dst.go("inspect",legacy,"portable","keys",good=False)
+        dst.go("apply",legacy,legacy_hash,"portable","keys","normal",good=False)
+        assert (dst.data/"agent-bridge.key").read_text()=="b"*32+"\n"
         t=dst.upload(b);h=dst.go("inspect",t).split()[0];dst.go("apply",t,h,"learning","plain")
         assert (dst.data/"agent-bridge.key").read_text().strip()=="b"*32
         t=dst.upload(b);h=dst.go("inspect",t).split()[0];dst.go("apply",t,h,"portable","keys")
         assert (dst.data/"agent-bridge.key").read_text().strip()=="a"*32
+
+    # Real scope regression: distinct source and target settings and valid,
+    # revoked and expired authorization records, both migration directions.
+    for src,dst in [(n,x),(x,n)]:
+        src.config.write_text("enforce=1\nallow_enforcement=1\nweekday_minutes=91\nmac=02:01:02:03:04:05\nbark_enabled=1\nbark_server=https://api.day.app\nbark_key=sourceKey123\nbark_key2=sourceOther456\n")
+        dst.config.write_text("enforce=1\nallow_enforcement=1\nweekday_minutes=45\nmac=02:11:12:13:14:15\nbark_enabled=1\nbark_key=targetKey123\n")
+        rr=(src.data/"remote") if src is x else (src.data.parent/"tvguard-remote")
+        rr.mkdir(exist_ok=True);(rr/"revoked").mkdir(exist_ok=True)
+        gen="c"*64
+        (rr/"generation").write_text(gen+"\n")
+        (rr/"revoked"/("2"*64)).write_text("revoked\n")
+        (rr/"sessions").write_text("1"*64+"|0|"+gen+"|42|Browser\n"+"2"*64+"|0|"+gen+"|42|Browser\n"+"3"*64+"|1|"+gen+"|42|Browser\n")
+        # A genuine learning pack needs no narrowing confirmation.
+        learning=src.download("learning")
+        t=dst.upload(learning);summary=dst.go("inspect",t,"learning","plain");h=summary.split()[0]
+        assert summary.split()[1]=="none"
+        dst.go("inspect",t,"portable","keys",good=False)
+        before=dst.config.read_bytes()
+        dst.go("apply",t,h,"learning","plain","normal",good=False);assert dst.config.read_bytes()==before
+        t=dst.upload(learning);h=dst.go("inspect",t,"learning","plain").split()[0]
+        dst.go("apply",t,h,"learning","plain","normal")
+        assert "weekday_minutes=45\n" in dst.config.read_text()
+        b=src.download("portable","keys")
+        t=dst.upload(b);before=dst.config.read_bytes()
+        preview=dst.go("inspect",t,"learning","plain");h,warning,_=preview.split(" ",2)
+        assert warning=="learning" and "文件包含：时间与常规设置：1 项" in preview
+        assert "Bark 推送 ID：2 个" in preview and "家长授权记录：1 条" in preview
+        assert "本次恢复（仅学习记录）：" in preview
+        assert "Bark 推送 ID：0 个" in preview and "家长授权记录：0 条" in preview
+        for private in ("sourceKey123","sourceOther456","targetKey123","1"*64,gen):
+            assert private not in preview
+        assert dst.config.read_bytes()==before
+        # A different mode/credential selection, missing confirmation, or
+        # wrong confirmation cannot write data, even with the correct digest.
+        for mode,keys,flag in [("learning","plain","normal"),("portable","plain","narrow"),("portable","keys","normal"),("learning","keys","narrow")]:
+            dst.go("apply",t,h,mode,keys,flag,good=False)
+            assert dst.config.read_bytes()==before
+        dst.go("apply",t,h,"learning","plain",good=False)
+        dst.go("apply",t,h,"learning","plain","narrow")
+        assert "weekday_minutes=45\n" in dst.config.read_text() and "bark_key=targetKey123\n" in dst.config.read_text()
+        # Reject stale tickets even when the re-upload has the same digest.
+        t=dst.upload(b);h=dst.go("inspect",t,"portable","keys").split()[0]
+        other=dst.upload(b)
+        dst.go("apply",t,h,"portable","keys","normal",good=False)
+        dst.go("apply",other,h,"portable","keys","normal",good=False)
+        summary=dst.go("inspect",other,"portable","plain")
+        assert summary.split()[1]=="keys" and "Bark 推送 ID：0 个" in summary
+        dst.go("apply",other,h,"portable","plain","normal",good=False)
+        dst.go("apply",other,h,"portable","plain","narrow")
+        assert "weekday_minutes=91\n" in dst.config.read_text() and "bark_key=targetKey123\n" in dst.config.read_text()
+        other=dst.upload(b);h=dst.go("inspect",other,"portable","plain").split()[0]
+        # Reinspect exact same upload with expanded authorization, invalidating
+        # the earlier preview receipt.
+        summary=dst.go("inspect",other,"portable","keys")
+        assert summary.split()[1]=="none"
+        assert summary.count("Bark 推送 ID：2 个")==2
+        assert summary.count("家长授权记录：1 条")==2
+        dst.go("apply",other,h,"portable","plain","narrow",good=False)
+        dst.go("apply",other,h,"portable","keys","normal")
+        config=dst.config.read_text()
+        assert all(key in config for key in ("weekday_minutes=91\n","bark_key=sourceKey123\n","bark_key2=sourceOther456\n","bark_enabled=0\n","mac=02:11:12:13:14:15\n"))
+        target=(dst.data/"remote") if dst is x else (dst.data.parent/"tvguard-remote")
+        assert (target/"sessions").read_text()=="1"*64+"|0|"+gen+"|42|Browser\n"
+        # Deliberately importing settings without credentials preserves the
+        # target key; a plain file has nothing extra to omit.
+        b=src.download("portable")
+        t=dst.upload(b);summary=dst.go("inspect",t,"portable","plain")
+        assert summary.split()[1]=="none"
+        dst.go("apply",t,summary.split()[0],"portable","plain","normal")
+        assert "bark_key=sourceKey123\n" in dst.config.read_text()
+    print("PASS scoped preview: learning and complete backups, counts, explicit skip, stale/switch rejection, settings and credentials across both profiles")
     print("PASS N1 → x86 → N1 through export, chunked transfer, preview, restore, disarm, rollback, keys opt-in")
 if __name__=="__main__":main()
