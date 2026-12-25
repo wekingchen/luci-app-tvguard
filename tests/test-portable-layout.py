@@ -63,12 +63,18 @@ def run(browser, width, scheme, args):
     assert not by_role('button','恢复导入前快照').is_visible()
     cards=page.locator('.tvg-layout > section')
     c0,c1 = (cards.nth(i).bounding_box() for i in range(2))
-    if width > 700: assert abs(c0['y']-c1['y']) < 2 and c1['x'] >= c0['x']+c0['width']
-    else: assert c1['y'] >= c0['y']+c0['height'] and abs(c1['x']-c0['x']) < 2
+    # Cards always share both edges and use their natural heights. Group *fields* side by side on wide screens.
+    assert c1['y'] >= c0['y']+c0['height'] and abs(c1['x']-c0['x']) < 2
+    assert abs(c0['width']-c1['width']) < 2 and c0['width'] <= 840
+    groups = cards.first.locator('.tvg-backup-options > div')
+    scope, keys = (groups.nth(i).bounding_box() for i in range(2))
+    if width > 700: assert abs(scope['y']-keys['y']) < 2 and keys['x'] >= scope['x']+scope['width']
+    else: assert keys['y'] >= scope['y']+scope['height'] and abs(scope['x']-keys['x']) < 2
+    assert c1['height'] > c0['height'] + 10
     if args.screenshots and width == 390:
         Path(args.screenshots).mkdir(parents=True,exist_ok=True)
         page.locator('body').click(position={'x':2,'y':2})
-        page.screenshot(path=Path(args.screenshots)/f'TVGuard-{width}-{scheme}.png',full_page=True)
+        page.screenshot(path=Path(args.screenshots)/f'TVGuard-stacked-{width}-{scheme}.png',full_page=True)
     for which_side in ['export','import']:
         selector = '#tvg-backup-'+which_side
         mode, box = page.locator(selector+'-mode'), page.locator(selector+'-keys')
@@ -89,7 +95,7 @@ def run(browser, width, scheme, args):
     if args.screenshots and width == 1280:
         Path(args.screenshots).mkdir(parents=True,exist_ok=True)
         page.locator('body').click(position={'x':2,'y':2})
-        page.screenshot(path=Path(args.screenshots)/f'TVGuard-{width}-{scheme}.png',full_page=True)
+        page.screenshot(path=Path(args.screenshots)/f'TVGuard-stacked-{width}-{scheme}.png',full_page=True)
     page.once('dialog',lambda d:d.dismiss());apply.click();assert not page.evaluate("calls.some(x=>x[0]==='apply')")
     mode=page.locator('#tvg-backup-import-mode');mode.select_option('learning')
     assert apply.is_disabled() and not page.locator('#tvg-backup-import-keys').is_checked()
