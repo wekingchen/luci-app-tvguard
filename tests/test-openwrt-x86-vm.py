@@ -76,6 +76,17 @@ def configure_network():
     client("ip", "link", "set", CLIENT, "up")
     client("ip", "route", "add", "default", "via", LAN)
 
+def serial_receipt(vm, *, reset_input=False, timeout=8):
+    # At boot the login prompt can appear before the serial line discipline
+    # reliably accepts a full command. A short, fresh, unquoted echo is harmless;
+    # the complete output line (not the command's echoed input) must round-trip.
+    if reset_input:
+        vm.sendcontrol("c")
+        vm.sendline("")
+    token = "TVG_SYNC_" + uuid.uuid4().hex[:12]
+    vm.sendline("echo " + token)
+    vm.expect(r"\r*\n" + token + r"\r*\n", timeout=timeout)
+
 def prompt(vm, timeout=180):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -83,6 +94,7 @@ def prompt(vm, timeout=180):
         try:
             vm.expect([r"root@[^\r\n]+:[^\r\n]*#\s*", r"Please press Enter to activate this console"], timeout=8)
             if vm.match.group(0).startswith("root@"):
+                serial_receipt(vm, reset_input=True)
                 return
         except pexpect.TIMEOUT:
             pass
@@ -115,8 +127,14 @@ def wait_guest_ready(vm, timeout=180):
             # The boot console may consume the very first line while netifd
             # and the login shell come up. Retry ONLY this read-only probe,
             # with a fresh unique completion marker and the existing deadline.
-            print("Serial readiness receipt missing; retrying read-only probe", flush=True)
-            vm.sendline("")
+            print("Serial readiness receipt missing; resetting input before read-only retry", flush=True)
+            # A dropped quote can leave ash in its secondary prompt. Appending
+            # more commands only extends that partial line. Interrupt this
+            # read-only boot probe, never a mutating or installation command.
+            try:
+                serial_receipt(vm, reset_input=True)
+            except pexpect.TIMEOUT:
+                pass
         except AssertionError:
             time.sleep(3)
     raise RuntimeError("OpenWrt first-boot network defaults not ready")
@@ -351,6 +369,8 @@ def self_test():
     # Real local PTY transport and the exact CR CR LF format seen in QEMU.
     local = pexpect.spawn("/bin/sh", ["-i"], encoding="utf-8", timeout=5)
     try:
+        local.sendline("printf \'unfinished")
+        serial_receipt(local, reset_input=True, timeout=5)
         guest(local, "true", timeout=5)
         try:
             guest(local, "false", timeout=5)
