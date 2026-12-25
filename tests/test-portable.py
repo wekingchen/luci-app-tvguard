@@ -1,5 +1,5 @@
 """Fixture tests use two distinct, temporary roots. Never invoke a host router service."""
-import base64, hashlib, os, pathlib, subprocess, tempfile
+import base64, hashlib, json, os, pathlib, re, subprocess, tempfile
 P=pathlib.Path
 SRC=P("root/usr/share/tvguard/portable.lua").read_text()
 LUA=os.environ.get("LUA","lua5.1")
@@ -31,8 +31,24 @@ case "$1" in
         t=t.replace(pre,str(root)+pre)
     self.script=root/"transfer.lua";self.script.write_text(t)
  def go(self,*args,good=True):
-    p=subprocess.run([LUA,str(self.script),*map(str,args)],env=dict(os.environ,PATH=str(self.r/"bin")+":"+os.environ["PATH"]),text=True,capture_output=True)
+    p=subprocess.run([LUA,str(self.script),*map(str,args)],env=dict(os.environ,PATH=str(self.r/"bin")+":"+os.environ["PATH"]),text=True,capture_output=True,umask=0o077)
     assert (p.returncode==0)==good,(args,p.stdout,p.stderr);return p.stdout.strip()
+ def admin(self,*args):
+    remote=self.data/"remote" if self.data==self.r/"etc/tvguard" else self.data.parent/"tvguard-remote"
+    profile="x86" if self.data==self.r/"etc/tvguard" else "n1"
+    p=P("root/usr/libexec/tvguard-remote-admin") if profile=="x86" else P("profiles/n1/root/usr/libexec/tvguard-remote-admin")
+    source=p.read_text()
+    # CI copies the N1 shell script over root before these fixtures: choose
+    # the actual root prefix by contents, not the staged layout.
+    source=re.sub(r"^ROOT=.*$",f"ROOT='{remote}'",source,flags=re.M)
+    source=re.sub(r"^require_storage\(\) \{.*?^\}",'require_storage() { mkdir -p "$ROOT"; }',source,flags=re.M|re.S)
+    source=source.replace("ENABLED=/etc/tvguard/remote-enabled",f"ENABLED='{self.data}/remote-enabled'").replace("LAN_ENABLED=/etc/tvguard/remote-lan-enabled",f"LAN_ENABLED='{self.data}/remote-lan-enabled'")
+    # Do not probe a host listener in an isolated fixture.
+    source=source.replace("if command -v curl >/dev/null 2>&1; then","if false; then")
+    p=self.r/"admin.sh";p.write_text(source)
+    out=subprocess.run(["sh",str(p),*args],text=True,capture_output=True)
+    assert out.returncode==0,(args,out.stdout,out.stderr)
+    return out.stdout
  def upload(self,b):
     t=self.go("begin")
     for i in range(0,len(b),12288): self.go("append",t,i,base64.b64encode(b[i:i+12288]).decode())
@@ -40,6 +56,103 @@ case "$1" in
  def download(self,mode,secret="plain"):
     t,n=self.go("export",mode,secret).split()
     return b''.join(base64.b64decode(self.go("part",t,i)) for i in range(0,int(n),12288))
+def names_test():
+ with tempfile.TemporaryDirectory() as s:
+    n,x=Fixture(P(s)/"N","n1"),Fixture(P(s)/"X","x86")
+    ids=[c*64 for c in "123456"]
+    gen="c"*64
+    labels=["爸爸的 iPhone 17","妈妈的手机 O'Neil"]
+    def remote(f): return f.data/"remote" if f is x else f.data.parent/"tvguard-remote"
+    def apply(f,blob,mode="portable",keys="keys",good=True):
+        t=f.upload(blob)
+        if not good: f.go("inspect",t,mode,keys,good=False);return
+        preview=f.go("inspect",t,mode,keys)
+        h,w,_=preview.split(" ",2)
+        f.go("apply",t,h,mode,keys,"normal" if w=="none" else "narrow")
+        return preview
+    def edit(blob,field,value):
+        body=blob[:-72]
+        pattern=rb"(?m)^"+field+rb" (\d+)\n"
+        m=re.search(pattern,body)
+        assert m
+        end=m.end()+int(m.group(1))+1
+        replacement=b"" if value is None else field+b" "+str(len(value)).encode()+b"\n"+value+b"\n"
+        body=body[:m.start()]+replacement+body[end:]
+        return body+b"SHA256 "+hashlib.sha256(body).hexdigest().encode()+b"\n"
+    for src,dst in [(n,x),(x,n)]:
+        sr,dr=remote(src),remote(dst)
+        for r in (sr,dr):
+            (r/"device-names").mkdir(parents=True,exist_ok=True)
+            (r/"revoked").mkdir(exist_ok=True)
+            (r/"generation").write_text(gen+"\n")
+            (r/"sessions").write_text("".join(f"{id}|{1 if i==3 else 0}|{gen}|42|Browser\n" for i,id in enumerate(ids[:5])))
+            (r/"revoked"/ids[2]).write_text("revoked\n")
+        (sr/"device-names"/ids[2]).write_text("revoked label\n")
+        (sr/"device-names"/ids[3]).write_text("expired label\n")
+        (sr/"device-names"/ids[5]).write_text("orphan label\n")
+        for i,label in enumerate(labels):
+            src.admin("rename-device",ids[i][:16],label)
+        (sr/"device-names"/ids[4]).unlink(missing_ok=True)
+        (src.data/"learning-last.txt").write_text("test\n")
+        (dr/"device-names"/ids[0]).write_text("target-0\n")
+        (dr/"device-names"/ids[1]).unlink(missing_ok=True)
+        (dr/"device-names"/ids[4]).write_text("target unnamed\n")
+        before={p.name:p.read_bytes() for p in (dr/"device-names").iterdir()}
+        b=src.download("portable","keys")
+        assert all(v.encode() in b for v in labels)
+        assert all(v not in b for v in (b"revoked label",b"expired label",b"orphan label"))
+        for mode in ("portable","learning"):
+            assert b"device-names" not in src.download(mode,"plain")
+        for mode in ("learning","portable"):
+            preview=apply(dst,b,mode,"plain")
+            assert "家长设备自定义名称：0 个" in preview and "家长设备自定义名称：2 个" in preview
+            assert {p.name:p.read_bytes() for p in (dr/"device-names").iterdir()}==before
+        # Intact old-format backup remains accepted and never clears names.
+        legacy=edit(b,b"device-names",None)
+        assert "旧版备份未包含家长设备自定义名称" in apply(dst,legacy)
+        assert {p.name:p.read_bytes() for p in (dr/"device-names").iterdir()}==before
+        # Invalid names, duplicate IDs, unknown IDs, path injection, and
+        # incorrect generation cannot be made trusted merely by rehashing.
+        for payload in [("f"*64+"|unknown\n"),(ids[0]+"|bad|split\n"),(ids[0]+'|bad"json\n'),(ids[0]+"|bad\\slash\n"),(ids[0]+"|bad\ttab\n"),(ids[0]+"|"+"a"*97+"\n"),(ids[0]+"|a\n"+ids[0]+"|b\n"),("../secret|bad\n")]:
+            apply(dst,edit(b,b"device-names",payload.encode()),good=False)
+        assert {p.name:p.read_bytes() for p in (dr/"device-names").iterdir()}==before
+        # Symlink/hardlink destination must fail closed; no external overwrite.
+        outside=dst.r/"outside";outside.write_text("untouched")
+        target=dr/"device-names"/ids[0];target.unlink();target.symlink_to(outside)
+        t=dst.upload(b);h=dst.go("inspect",t,"portable","keys").split()[0]
+        dst.go("apply",t,h,"portable","keys","normal",good=False)
+        assert outside.read_text()=="untouched"
+        target.unlink();os.link(outside,target)
+        t=dst.upload(b);h=dst.go("inspect",t,"portable","keys").split()[0]
+        dst.go("apply",t,h,"portable","keys","normal",good=False)
+        assert outside.read_text()=="untouched"
+        target.unlink();target.write_bytes(before[ids[0]])
+        # Inject failure AFTER writes; both new and overwritten alias files
+        # and a cleared target alias are restored atomically.
+        (dst.r/"fail-once").touch()
+        t=dst.upload(b);h=dst.go("inspect",t,"portable","keys").split()[0]
+        dst.go("apply",t,h,"portable","keys","normal",good=False)
+        assert {p.name:p.read_bytes() for p in (dr/"device-names").iterdir()}==before
+        preview=apply(dst,b)
+        assert preview.count("家长设备自定义名称：2 个")==2
+        assert all(label not in preview for label in labels)
+        actual=json.loads(dst.admin("status"))["devices"]
+        assert {d["id"]:d["label"] for d in actual}=={ids[0][:16]:labels[0],ids[1][:16]:labels[1],ids[4][:16]:""}
+        assert not (dr/"device-names"/ids[4]).exists()
+        assert all((dr/"device-names"/id).stat().st_mode & 0o077==0 for id in ids[:2])
+        dst.go("undo")
+        assert {p.name:p.read_bytes() for p in (dr/"device-names").iterdir()}==before
+        # Power-loss journal replay restores names as well as sessions.
+        apply(dst,b)
+        (dst.data/".portable-pending").write_text((dst.data/".portable-last").read_text())
+        dst.go("recover")
+        assert {p.name:p.read_bytes() for p in (dr/"device-names").iterdir()}==before
+        # Same-device restore must also use the same name mapping.
+        local=src.download("local","keys")
+        src.admin("rename-device",ids[0][:16],"renamed after backup")
+        apply(src,local,"local")
+        assert json.loads(src.admin("status"))["devices"][0]["label"]==labels[0]
+    print("PASS device names: actual rename/status, N1 ↔ x86, local, opt-in, old files, rejected tampering, rollback and recovery")
 def main():
  with tempfile.TemporaryDirectory() as s:
     n,x=Fixture(P(s)/"N","n1"),Fixture(P(s)/"X","x86")
@@ -188,4 +301,6 @@ def main():
         assert "bark_key=sourceKey123\n" in dst.config.read_text()
     print("PASS scoped preview: learning and complete backups, counts, explicit skip, stale/switch rejection, settings and credentials across both profiles")
     print("PASS N1 → x86 → N1 through export, chunked transfer, preview, restore, disarm, rollback, keys opt-in")
-if __name__=="__main__":main()
+if __name__=="__main__":
+    main()
+    names_test()

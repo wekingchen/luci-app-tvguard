@@ -53,14 +53,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          gh run download "$RUN_ID" -n tvguard-n1-v018-r2 -D dist
-          gh run download "$RUN_ID" -n tvguard-x86-v018-r2 -D dist
-          tar -xOzf dist/TVGuard-N1-v018-r2.tar.gz tvguard-n1-v018-r2/luci-app-tvguard_0.1.18-2_all.ipk > dist/luci-app-tvguard_0.1.18-2_all.ipk
-          tar -xOzf dist/TVGuard-N1-v018-r2.tar.gz tvguard-n1-v018-r2/candidate.sha256 > dist/candidate.sha256
+          gh run download "$RUN_ID" -n tvguard-n1-v018-r3 -D dist
+          gh run download "$RUN_ID" -n tvguard-x86-v018-r3 -D dist
+          tar -xOzf dist/TVGuard-N1-v018-r3.tar.gz tvguard-n1-v018-r3/luci-app-tvguard_0.1.18-3_all.ipk > dist/luci-app-tvguard_0.1.18-3_all.ipk
+          tar -xOzf dist/TVGuard-N1-v018-r3.tar.gz tvguard-n1-v018-r3/candidate.sha256 > dist/candidate.sha256
           (cd dist && sha256sum -c candidate.sha256)
-          python3 scripts/verify-ipk.py dist/luci-app-tvguard_0.1.18-2_all.ipk 0.1.18 2
-          python3 tests/verify-n1-binding.py dist/luci-app-tvguard_0.1.18-2_all.ipk
-          python3 tests/verify-x86-ipk.py dist/luci-app-tvguard_0.1.18-2_x86_64.ipk
+          python3 scripts/verify-ipk.py dist/luci-app-tvguard_0.1.18-3_all.ipk 0.1.18 3
+          python3 tests/verify-n1-binding.py dist/luci-app-tvguard_0.1.18-3_all.ipk
+          python3 tests/verify-x86-ipk.py dist/luci-app-tvguard_0.1.18-3_x86_64.ipk
           # Download the exact signed binary tested by the same main CI run.
           # Never run APK bytes or load router secrets on the publishing job.
           gh run download "$RUN_ID" -n tvguard-agent-0.3.8-release-signed-apk -D "$RUNNER_TEMP/agent"
@@ -92,10 +92,10 @@ jobs:
           test "$ACTUAL_CERT_SHA256" = f4c300999b1bb3f04f4f80a630ebd5273dd268810a35b25b6c4c60a63cf376fa
           echo "Release signer SHA256 verified: $ACTUAL_CERT_SHA256"
           sha256sum "$APK"
-          R27_SHA256="$(tar -xOzf dist/TVGuard-N1-v018-r2.tar.gz tvguard-n1-v018-r2/luci-app-tvguard_0.1.16-27_all.ipk | sha256sum)"
+          R27_SHA256="$(tar -xOzf dist/TVGuard-N1-v018-r3.tar.gz tvguard-n1-v018-r3/luci-app-tvguard_0.1.16-27_all.ipk | sha256sum)"
           test "$R27_SHA256" = '77642bd8b1dccd4a6b0339cde583389a2f47fa754334ca5753a8bd24dcbc672a  -'
           echo "Original N1 r27 rollback SHA256 verified: $R27_SHA256"
-          (cd dist; sha256sum luci-app-tvguard_*.ipk TVGuard-N1-v018-r2.tar.gz tvguard-agent_0.3.8-release-signed.apk > SHA256SUMS)
+          (cd dist; sha256sum luci-app-tvguard_*.ipk TVGuard-N1-v018-r3.tar.gz tvguard-agent_0.3.8-release-signed.apk > SHA256SUMS)
       - name: Publish dual-platform prerelease without altering r27
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,7 +106,7 @@ jobs:
           test "$(cat RELEASE_VERSION)" = 0.1.18
           test "$(git rev-parse HEAD)" = "$TESTED_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$TESTED_SHA"
-          TAG=v0.1.18-r2
+          TAG=v0.1.18-r3
           # A pre-existing tag must resolve to the same tested commit, even if
           # there is no Release object yet. Never move a tag or replace assets.
           tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')"
@@ -121,5 +121,5 @@ jobs:
             (cd "$RUNNER_TEMP/published"; sha256sum --strict -c SHA256SUMS)
             cmp dist/SHA256SUMS "$RUNNER_TEMP/published/SHA256SUMS"
           else
-            gh release create "$TAG" dist/luci-app-tvguard_0.1.18-2_all.ipk dist/luci-app-tvguard_0.1.18-2_x86_64.ipk dist/TVGuard-N1-v018-r2.tar.gz dist/tvguard-agent_0.3.8-release-signed.apk dist/SHA256SUMS --target "$TESTED_SHA" --prerelease --title 'TVGuard v0.1.18-r2 · N1 / x86_64 候选版' --notes-file docs/RELEASE_0.1.18-r2.md
+            gh release create "$TAG" dist/luci-app-tvguard_0.1.18-3_all.ipk dist/luci-app-tvguard_0.1.18-3_x86_64.ipk dist/TVGuard-N1-v018-r3.tar.gz dist/tvguard-agent_0.3.8-release-signed.apk dist/SHA256SUMS --target "$TESTED_SHA" --prerelease --title 'TVGuard v0.1.18-r3 · N1 / x86_64 候选版' --notes-file docs/RELEASE_0.1.18-r3.md
           fi
