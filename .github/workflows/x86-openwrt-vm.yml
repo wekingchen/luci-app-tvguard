@@ -17,7 +17,8 @@ jobs:
         timeout-minutes: 5
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25 update -qq
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25 install -y --no-install-recommends qemu-system-x86 seabios python3-pexpect iproute2 iputils-ping curl
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25 install -y --no-install-recommends qemu-system-x86 seabios python3-pexpect python3-selenium iproute2 iputils-ping curl
+          command -v google-chrome && command -v chromedriver
       - name: Fetch pinned official OpenWrt 24.10.5 image
         run: |
           curl --fail --location --retry 3 --output openwrt.img.gz https://downloads.openwrt.org/releases/24.10.5/targets/x86/64/openwrt-24.10.5-x86-64-generic-ext4-combined.img.gz

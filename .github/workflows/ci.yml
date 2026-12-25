@@ -66,7 +66,9 @@ jobs:
       - name: Verify optional Bark report timing and retry
         run: dash tests/test-daily-report.sh
       - name: Validate LuCI settings hierarchy and safety
-        run: node tests/test-settings-ui.js
+        run: |
+          node tests/test-settings-ui.js
+          python3 tests/test-agent-pair-admin.py
       - name: Verify random generation without od/hexdump/xxd
         run: sh tests/test-remote-random.sh
       - name: Exercise iPhone parent PWA control and offline behavior

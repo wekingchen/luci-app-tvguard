@@ -3,6 +3,7 @@
 'require form';
 'require uci';
 'require fs';
+'require rpc';
 'require ui';
 
 // 与概览、家长遥控、远程访问共用透明卡片和紧凑排版。
@@ -30,6 +31,78 @@ function validateChildName(section_id, value) {
 function validateTime(section_id, value) {
     var m = String(value || '').match(/^([01]\d|2[0-3]):([0-5]\d)$/);
     return m ? true : '请输入 24 小时制时间，例如 08:00 或 21:30';
+}
+
+// Pairing is an explicit, one-use authorization for the saved TV. Reading
+// status never opens/resumes it (in particular, not after backup restore).
+function renderAgentPairing() {
+    var read = '/usr/libexec/tvguard-agent-pair-status';
+    var write = '/usr/libexec/tvguard-agent-pair-manage';
+    var line = E('strong', { 'data-tvg-pair-state':'', role:'status' }, '正在检查配对状态…');
+    var detail = E('p', { 'class':'tvg-binding-note' });
+    var open = E('button', { type:'button', 'class':'btn cbi-button cbi-button-apply', disabled:true }, '开启 120 秒配对窗口');
+    var close = E('button', { type:'button', 'class':'btn cbi-button', disabled:true }, '关闭窗口');
+    var refresh = E('button', { type:'button', 'class':'btn cbi-button' }, '刷新状态');
+    var box = E('div', { 'class':'tvg-binding', 'data-tvg-agent-pair':'' }, [
+        line, detail, E('div', { 'class':'tvg-binding-actions' }, [open, close, refresh]),
+        E('p', { 'class':'tvg-binding-note' }, '先在上方保存电视绑定，再开启窗口。在电视助手按「自动配对」即可，成功或超时后窗口关闭。这里不是家长手机配对。')
+    ]);
+    var hints = {
+        binding:'请唤醒电视，确认上方已保存正确的网络接口和电视地址，再刷新状态。',
+        storage:'持久存储或配对目录尚未就绪。请先检查 TVGuard 数据存储。',
+        key:'电视助手配对凭据未就绪。请检查 TVGuard 安装。',
+        service:'配对接口或 Web 服务未就绪。请检查 TVGuard 安装和路由器 Web 服务。'
+    };
+    var mayManage = false;
+    var access = rpc.declare({ object:'session', method:'access', params:['scope','object','function'], expect:{access:false} });
+    var busy = false, left = 0, until = 0, state = 'service', ip = '', timer = null, ticks = 0;
+    function buttons() {
+        open.disabled = busy || !mayManage || state !== 'ready' || left > 0;
+        close.disabled = busy || !mayManage || left <= 0;
+        refresh.disabled = busy;
+    }
+    function display() {
+        left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+        line.textContent = left > 0 ? '配对窗口已开启 · 剩余 ' + left + ' 秒' :
+            (state === 'ready' ? '配对窗口已关闭' : '配对暂不可用');
+        detail.textContent = state === 'ready' ? '已绑定电视：' + ip : hints[state];
+        if (!mayManage) detail.textContent += ' · 当前账号无配对管理权限';
+        buttons();
+    }
+    function stopTimer() { if (timer !== null) { clearTimeout(timer); timer = null; } }
+    function tick() {
+        if (!box.isConnected) return;
+        display();
+        if (left <= 0 || ++ticks >= 3) { request(); return; }
+        timer = setTimeout(tick, 1000);
+    }
+    function request(action) {
+        if (busy) return;
+        stopTimer(); busy = true; buttons();
+        return Promise.resolve().then(function() {
+            return fs.exec(action ? write : read, action ? [action] : []);
+        }).then(function(r) {
+            var m = /^(\d{1,3}) (ready|binding|storage|key|service) (-|[0-9.]+)$/.exec(String(r.stdout || '').trim());
+            if (r.code || !m || Number(m[1]) > 120) throw new Error('invalid');
+            state = m[2]; ip = m[3]; until = Date.now() + Number(m[1]) * 1000; ticks = 0;
+            display();
+            if (left > 0) timer = setTimeout(tick, 1000);
+        }).catch(function() {
+            state = 'service'; left = 0; until = 0;
+            line.textContent = '未能确认配对窗口状态';
+            detail.textContent = '请刷新状态，确认设备在线且当前 LuCI 账号有相应管理权限。';
+        }).then(function() { busy = false; buttons(); });
+    }
+    open.onclick = function() {
+        if (open.disabled || !window.confirm('允许已绑定的电视 ' + ip + ' 在接下来 120 秒内向本机配对？只开放一次。')) return;
+        return request('open');
+    };
+    close.onclick = function() { if (!close.disabled) return request('close'); };
+    refresh.onclick = function() { return request(); };
+    Promise.resolve().then(function() { return access('file', write, 'exec'); }).then(function(allowed) {
+        mayManage = allowed === true;
+    }).catch(function() { mayManage = false; }).then(function(){ return request(); });
+    return box;
 }
 
 return view.extend({
@@ -250,6 +323,8 @@ return view.extend({
                 ]),result
             ]);
         };
+        var agentPair = device.option(form.DummyValue, '_agent_pair', '电视助手配对');
+        agentPair.renderWidget = renderAgentPairing;
         // Only wrap the rendered LuCI form. Map, UCI validators, save/apply and
         // the Bark test callbacks remain owned by the stock form implementation.
         return Promise.resolve(m.render()).then(function(mapNode) {

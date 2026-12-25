@@ -11,6 +11,9 @@
         ],
         "/usr/libexec/tvguard-remote-read": [
           "exec"
+        ],
+        "/usr/libexec/tvguard-agent-pair-status": [
+          "exec"
         ]
       },
       "uci": [
@@ -38,6 +41,16 @@
       "uci": [
         "tvguard"
       ]
+    }
+  },
+  "luci-app-tvguard-agent-pairing": {
+    "description": "Authorize temporary TV Agent pairing (administrators only)",
+    "write": {
+      "file": {
+        "/usr/libexec/tvguard-agent-pair-manage": [
+          "exec"
+        ]
+      }
     }
   }
 }

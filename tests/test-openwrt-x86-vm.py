@@ -25,6 +25,7 @@ BR, TAP, NS, PEER, CLIENT = "tvgvmbr", "tvgvmtap", "tvgvmns", "tvgvmpeer", "tv0"
 LAN, HOST, OLD, NEW = "192.168.77.1", "192.168.77.254", "192.168.77.76", "192.168.77.78"
 MAC = "02:12:34:56:78:90"
 PORT = 18880
+PAIRING_TEST_PASSWORD = uuid.uuid4().hex
 
 def run(*args, check=True, timeout=20):
     return subprocess.run(args, check=check, timeout=timeout, text=True,
@@ -238,7 +239,7 @@ def test(vm):
             time.sleep(5)
     guest(vm, 'opkg update', timeout=240)
     guest(vm, f'wget -O /tmp/tvguard.ipk http://{HOST}:{PORT}/{package.name}; '
-              'opkg install /tmp/tvguard.ipk', timeout=240)
+              'opkg install /tmp/tvguard.ipk luci-theme-bootstrap uhttpd-mod-ubus', timeout=240)
     # Capture actual guest nft version and table before strict ownership check.
     # Do not repair/delete rules in the test: failures must remain visible.
     print(guest(vm, 'nft --version; nft -s -y list table ip tvguard_x86 || :; '
@@ -256,6 +257,26 @@ def test(vm):
     guest(vm, f'/usr/libexec/tvguardctl bind br-lan mac {MAC}; '
               f'[ "$(/usr/libexec/tvguard-device current)" = {OLD} ]')
     probe_http()
+    # Keep the disposable VM's test password out of the serial transcript.
+    env = dict(os.environ, TVG_TEST_VM_PASSWORD=PAIRING_TEST_PASSWORD)
+    log = vm.logfile_read
+    vm.logfile_read = None
+    try:
+        vm.sendline("passwd root")
+        vm.expect(r"(?i)new password:", timeout=10)
+        vm.sendline(PAIRING_TEST_PASSWORD)
+        vm.expect(r"(?i)(retype|repeat) password:", timeout=10)
+        vm.sendline(PAIRING_TEST_PASSWORD)
+        vm.expect(r"password for root changed by root", timeout=15)
+    finally:
+        vm.logfile_read = log
+    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("test-agent-pair-browser.py")), LAN, OLD],
+                   env=env, check=True, timeout=220)
+    # Expired RAM marker from the old command line cannot authorize a claim.
+    guest(vm, 'printf "1\\n" > /var/run/tvguard-agent-bridge/pair-window')
+    expired=client("curl","--noproxy","*","-sS","-o","/dev/null","-w","%{http_code}",
+                   "--max-time","5","--data-binary","PAIR1\n",f"http://{LAN}/cgi-bin/tvguard-agent")
+    require(expired.stdout=="403", "expired pairing window did not reject TV")
     client("ip", "addr", "flush", "dev", CLIENT, "scope", "global")
     client("ip", "addr", "add", NEW + "/24", "dev", CLIENT)
     client("ip", "route", "replace", "default", "via", LAN)

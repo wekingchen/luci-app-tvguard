@@ -83,7 +83,7 @@ public final class MainActivity extends Activity {
         panel.addView(toggle);
         healthSummary = addText(panel, "采样状态：等待启动", 14, 0xFFB8C9D5);
 
-        addText(panel, "连接 TVGuard 路由器 · 配对前先在路由器开启 120 秒配对窗口", 16, 0xFFEAF4F9);
+        addText(panel, "路由器 LuCI：电视时间管理 → 设置 → 电视助手配对", 16, 0xFFEAF4F9);
         endpointDisplay = addText(panel, "接收端地址：" + BridgeClient.endpoint(this), 14, 0xFFB8C9D5);
 
         final Button changeAddress = new Button(this);
